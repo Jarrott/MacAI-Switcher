@@ -415,7 +415,9 @@ final class CodexAuthenticationTests: XCTestCase {
     func testReauthorizationUpdatesExistingAccountWithoutRemoval() async throws {
         let fixture = try Fixture(auth())
         defer { fixture.cleanUp() }
-        let manager = AccountsManager(ephemeral: true, codexStore: fixture.store) { _ in
+        let manager = isolatedAccountsManager(
+            at: fixture.directory, ephemeral: true, codexStore: fixture.store
+        ) { _ in
             Usage(
                 fiveHour: .init(usedFraction: 0.25, resetsAt: nil), sevenDay: .unknown,
                 resetsAvailable: nil, fetchedAt: Date())

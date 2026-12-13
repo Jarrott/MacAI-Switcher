@@ -9,6 +9,8 @@ struct AccountCardView: View {
     let isResetting: Bool
     let errorMessage: String?
     let locale: Locale
+    /// The compact menu owns browsing and switching; its details have no title action or nested Google disclosure.
+    var showsTitle = true
     var canReorder: Bool = false
     var isDragging: Bool = false
     var dragCoordinateSpace: String = "menu-accounts-space"
@@ -24,69 +26,83 @@ struct AccountCardView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            // Only the title button switches accounts; the trailing drag handle reorders.
-            HStack(spacing: 4) {
-                Button(action: onSelect) {
-                    HStack(spacing: 7) {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 13.25, weight: .regular))
-                            .foregroundStyle(.white.opacity(0.97))
-                            .opacity(isActive ? 1 : 0)
-                            .frame(width: 14)
+            if showsTitle {
+                // Legacy full-card callers retain their explicit title action.
+                HStack(spacing: 4) {
+                    Button(action: onSelect) {
+                        HStack(spacing: 7) {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 13.25, weight: .regular))
+                                .foregroundStyle(.primary)
+                                .opacity(isActive ? 1 : 0)
+                                .frame(width: 14)
 
-                        Text(account.displayLabel)
-                            .font(.system(size: 15.25, weight: .regular))
-                            .foregroundStyle(.white.opacity(0.97))
-                            .lineLimit(1)
-                            .truncationMode(.middle)
+                            Text(account.displayLabel)
+                                .font(.system(size: 15.25, weight: .regular))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
 
-                        Spacer(minLength: 4)
+                            Spacer(minLength: 4)
 
-                        Text(account.plan.displayName.uppercased())
-                            .font(.system(size: 9.5, weight: .regular))
-                            .tracking(0.35)
-                            .foregroundStyle(account.provider.menuAccentColor.opacity(0.96))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2.5)
-                            .background {
-                                Capsule(style: .continuous)
-                                    .fill(account.provider.menuAccentColor.opacity(0.12))
+                            Text(account.plan.displayName.uppercased())
+                                .font(.system(size: 9.5, weight: .regular))
+                                .tracking(0.35)
+                                .foregroundStyle(account.provider.menuAccentColor.opacity(0.96))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2.5)
+                                .background {
+                                    Capsule(style: .continuous)
+                                        .fill(account.provider.menuAccentColor.opacity(0.12))
+                                }
+                                .overlay {
+                                    Capsule(style: .continuous)
+                                        .strokeBorder(
+                                            account.provider.menuAccentColor.opacity(0.22),
+                                            lineWidth: 0.6
+                                        )
+                                }
+
+                            if isRefreshing {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .tint(.secondary)
                             }
-                            .overlay {
-                                Capsule(style: .continuous)
-                                    .strokeBorder(
-                                        account.provider.menuAccentColor.opacity(0.22),
-                                        lineWidth: 0.6
-                                    )
-                            }
-
-                        if isRefreshing {
-                            ProgressView()
-                                .controlSize(.small)
-                                .tint(.white.opacity(0.65))
                         }
-                    }
-                    .padding(.vertical, 3)
-                    .padding(.horizontal, 3)
-                    .contentShape(Rectangle())
-                    .background(
-                        MenuRowBackground(
-                            isHighlighted: titleHovering && !isDragging,
-                            cornerRadius: 5
+                        .padding(.vertical, 3)
+                        .padding(.horizontal, 3)
+                        .contentShape(Rectangle())
+                        .background(
+                            MenuRowBackground(
+                                isHighlighted: titleHovering && !isDragging,
+                                cornerRadius: 5
+                            )
                         )
-                    )
-                }
-                .buttonStyle(.plain)
-                .onHover { titleHovering = $0 }
-                .accessibilityLabel(titleText)
-                .accessibilityValue(isActive ? appLocalized("card.active") : "")
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { titleHovering = $0 }
+                    .accessibilityLabel(titleText)
+                    .accessibilityValue(isActive ? appLocalized("card.active") : "")
 
-                if canReorder {
-                    reorderGrip
+                    if canReorder {
+                        reorderGrip
+                    }
                 }
+
             }
-
             usageRowsSection
+
+            if account.provider != .gemini {
+                Text(
+                    Self.usageStatusText(
+                        usage: account.usage,
+                        awaitingUpdate: errorMessage != nil || isRefreshing, locale: locale)
+                )
+                .font(.system(size: 10.75, weight: .regular))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.leading, 21)
+            }
 
             if showsResetsRow {
                 if canConsumeReset {
@@ -99,7 +115,7 @@ struct AccountCardView: View {
                             if isResetting {
                                 ProgressView()
                                     .controlSize(.small)
-                                    .tint(.white.opacity(0.82))
+                                    .tint(.primary)
                             } else {
                                 Image(systemName: "chevron.right")
                                     .font(.system(size: 9, weight: .regular))
@@ -120,23 +136,26 @@ struct AccountCardView: View {
                     }
                     .buttonStyle(.plain)
                     .font(.system(size: 13.75, weight: .regular))
-                    .foregroundStyle(.white.opacity(0.97))
+                    .foregroundStyle(.primary)
                     .onHover { resetsHovering = $0 }
                     .disabled(isResetting)
                     .accessibilityHint(appLocalized("card.reset.confirm.hint"))
                 } else {
                     Text(resetsText)
                         .font(.system(size: 13.75, weight: .regular))
-                        .foregroundStyle(.white.opacity(resetsTextOpacity))
+                        .foregroundStyle(Color.primary.opacity(resetsTextOpacity))
                         .padding(.leading, 21)
                 }
             }
 
-            if let errorMessage {
+            // Google keeps its concise pending status visible and its full explanation in details.
+            // Other providers retain the existing recovery warning and interaction behavior.
+            if let errorMessage, account.provider != .gemini {
                 Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
                     .font(.system(size: 10.75, weight: .regular))
                     .foregroundStyle(Color.orange.opacity(0.88))
-                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .help(errorMessage)
                     .padding(.leading, 21)
             }
         }
@@ -145,7 +164,7 @@ struct AccountCardView: View {
         .background {
             if isDragging {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.white.opacity(0.085))
+                    .fill(Color.primary.opacity(0.065))
                     .overlay {
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
                             .strokeBorder(
@@ -163,12 +182,24 @@ struct AccountCardView: View {
         .onHover { cardHovering = $0 }
     }
 
+    /// Describe the age/source of displayed quota instead of presenting retained data as current.
+    /// Uses the persisted fetch timestamp and selected locale; missing timestamps remain unknown.
+    static func usageStatusText(usage: Usage, awaitingUpdate: Bool, locale: Locale) -> String {
+        guard let fetchedAt = usage.fetchedAt else { return appLocalized("card.usage.pending") }
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.dateStyle = .short
+        formatter.timeStyle = .short
+        let key = awaitingUpdate ? "card.usage.cached" : "card.usage.updated"
+        return String(format: appLocalized(key), formatter.string(from: fetchedAt))
+    }
+
     @ViewBuilder
     private var reorderGrip: some View {
         let grip = Image(systemName: "line.3.horizontal")
             .font(.system(size: 10.5, weight: .regular))
             .foregroundStyle(
-                .white.opacity(gripHovering || isDragging ? 0.78 : (cardHovering ? 0.44 : 0.22))
+                Color.secondary.opacity(gripHovering || isDragging ? 1 : (cardHovering ? 0.8 : 0.6))
             )
             .frame(width: 18, height: 22)
             .contentShape(Rectangle())
@@ -193,18 +224,27 @@ struct AccountCardView: View {
         }
     }
 
-    /// Display-only usage metrics; dragging this area also reorders when multiple accounts exist.
+    /// Render usage and full inline metadata when the menu already owns the account disclosure.
+    /// Only legacy callers with explicit reorder callbacks attach a usage drag; the menu supplies none.
     @ViewBuilder
     private var usageRowsSection: some View {
         let rows = VStack(alignment: .leading, spacing: 5) {
-            UsageRow(
-                label: primaryWindowLabel,
-                window: account.usage.fiveHour,
-                locale: locale)
-            UsageRow(
-                label: secondaryWindowLabel,
-                window: account.usage.sevenDay,
-                locale: locale)
+            if account.provider == .gemini {
+                GoogleUsageView(
+                    account: account, awaitingUpdate: errorMessage != nil || isRefreshing,
+                    locale: locale, errorMessage: errorMessage, inlineDetails: !showsTitle)
+            } else {
+                UsageRow(
+                    label: primaryWindowLabel,
+                    window: account.usage.fiveHour,
+                    locale: locale)
+                if !showsTitle { windowDetails(account.usage.fiveHour) }
+                UsageRow(
+                    label: secondaryWindowLabel,
+                    window: account.usage.sevenDay,
+                    locale: locale)
+                if !showsTitle { windowDetails(account.usage.sevenDay) }
+            }
         }
         .padding(.leading, 21)
         .contentShape(Rectangle())
@@ -221,6 +261,19 @@ struct AccountCardView: View {
         } else {
             rows
         }
+    }
+
+    /// Complete percentages and reset timestamp for the expanded account; unknowns remain unknown.
+    private func windowDetails(_ window: UsageWindow) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(GoogleUsageView.percentageText(window))
+            Text(
+                String(
+                    format: appLocalized("google.reset_at"),
+                    GoogleQuotaRows.resetText(window.resetsAt, locale: locale)))
+        }
+        .font(.system(size: 10.75)).foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var primaryWindowLabel: String {

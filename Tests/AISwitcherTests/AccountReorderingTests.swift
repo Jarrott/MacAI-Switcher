@@ -41,7 +41,8 @@ final class AccountReorderingTests: XCTestCase {
 
         @MainActor
         func makeManager(ephemeral: Bool = false) -> AccountsManager {
-            AccountsManager(
+            isolatedAccountsManager(
+                at: directory,
                 ephemeral: ephemeral,
                 persistenceURL: persistenceURL,
                 claudeStore: claudeStore,

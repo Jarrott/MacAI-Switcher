@@ -4,8 +4,17 @@ import Foundation
 enum ClaudeAuthError: Error {
     case missingCredentials
     case loginRequired
+    /// Terminal usage failure bound to the account and credential used by the final HTTP request.
+    /// Only a digest is retained; neither token material nor this context is displayed or persisted.
+    case loginRequiredForRequest(accountID: UUID, credentialFingerprint: String)
     case network
     case refreshHTTP(Int)
+    case waitingForCLI
+    case permissionDenied
+    case rateLimited(Date)
+    case usageHTTP(Int)
+    case usageUnavailable
+    case invalidUsageResponse
     case invalidResponse
     case persistence
     case credentialChanged
@@ -16,7 +25,21 @@ enum ClaudeAuthError: Error {
         case .refreshHTTP(let status):
             return String(format: appLocalized("claude.auth.refresh_http"), status)
         case .missingCredentials: return appLocalized("claude.auth.missing")
-        case .loginRequired: return appLocalized("claude.auth.login_required")
+        case .loginRequired, .loginRequiredForRequest:
+            return appLocalized("claude.auth.login_required")
+        case .waitingForCLI: return appLocalized("claude.auth.waiting_for_cli")
+        case .permissionDenied: return appLocalized("claude.auth.permission_denied")
+        case .usageHTTP(let status):
+            return String(format: appLocalized("claude.usage.http"), status)
+        case .usageUnavailable: return appLocalized("claude.usage.unavailable")
+        case .invalidUsageResponse: return appLocalized("claude.usage.invalid_response")
+        case .rateLimited(let retryAt):
+            let formatter = DateFormatter()
+            formatter.locale = LocalizationManager.shared.locale
+            formatter.dateStyle = .short
+            formatter.timeStyle = .short
+            return String(
+                format: appLocalized("claude.auth.rate_limited"), formatter.string(from: retryAt))
         case .network: return appLocalized("claude.auth.network")
         case .invalidResponse: return appLocalized("claude.auth.invalid_response")
         case .persistence: return appLocalized("claude.auth.persistence")
@@ -53,6 +76,27 @@ enum ClaudeOAuthService {
         }
     }
 
+    /// Convert a 429 Retry-After delta/date to a deadline relative to `now`.
+    /// Valid zero/normal delays are preserved; missing/invalid values use one normal poll interval.
+    /// Clamp future waits to 24 hours before Date arithmetic to avoid unbounded stalls/overflow.
+    /// This is local robustness policy, not an HTTP rule or provider TTL; no I/O or retries occur here.
+    static func retryDate(_ response: HTTPURLResponse, now: Date) -> Date {
+        let maximumDelay: TimeInterval = 86_400
+        if let value = response.value(forHTTPHeaderField: "Retry-After") {
+            if let seconds = Double(value), seconds.isFinite, seconds >= 0 {
+                return now.addingTimeInterval(min(seconds, maximumDelay))
+            }
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = TimeZone(secondsFromGMT: 0)
+            formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+            if let date = formatter.date(from: value), date > now {
+                return min(date, now.addingTimeInterval(maximumDelay))
+            }
+        }
+        return now.addingTimeInterval(300)
+    }
+
     private struct RefreshRequest: Encodable {
         let grantType = "refresh_token"
         let clientID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
@@ -81,13 +125,14 @@ enum ClaudeOAuthService {
         }
     }
 
-    /// Exchange one refresh token and return the complete updated credential.
-    /// - Parameters: `auth` is the latest verified credential; `transport` sends the HTTP request.
+    /// Low-level OAuth exchange retained for isolated contract tests; shared-login usage never calls it.
+    /// - Parameters: `auth` is the latest verified credential; `now` supplies the receipt time;
+    ///   `transport` sends the HTTP request. Clock/transport overrides isolate expiry tests.
     /// - Returns: Rotated tokens, scopes and expiry; omitted expiry becomes unknown, never stale.
     /// - Throws: A sanitized authentication, HTTP, transport or response error.
     /// - Side effects: Rotates server-side tokens; the caller must durably save the result.
     static func refresh(
-        auth: ClaudeAuth, transport: Transport = send
+        auth: ClaudeAuth, now: @Sendable () -> Date = { Date() }, transport: Transport = send
     ) async throws -> ClaudeAuth {
         guard let token = auth.oauth?.refreshToken, !token.isEmpty else {
             throw ClaudeAuthError.loginRequired
@@ -100,7 +145,9 @@ enum ClaudeOAuthService {
         guard (200..<300).contains(response.statusCode) else {
             struct Failure: Decodable { let error: String? }
             let failure = try? JSONDecoder().decode(Failure.self, from: data)
-            if response.statusCode == 401 || failure?.error == "invalid_grant" {
+            if response.statusCode == 401
+                || (response.statusCode == 400 && failure?.error == "invalid_grant")
+            {
                 throw ClaudeAuthError.loginRequired
             }
             throw ClaudeAuthError.refreshHTTP(response.statusCode)
@@ -115,7 +162,7 @@ enum ClaudeOAuthService {
         updated.oauth?.expiresAt = nil
         if let duration = result.expiresIn {
             guard duration.isFinite, duration > 0 else { throw ClaudeAuthError.invalidResponse }
-            updated.oauth?.expiresAt = (Date().timeIntervalSince1970 + duration) * 1_000
+            updated.oauth?.expiresAt = (now().timeIntervalSince1970 + duration) * 1_000
         } else if let expiry = result.expiresAt {
             guard expiry.isFinite, expiry > 0 else { throw ClaudeAuthError.invalidResponse }
             updated.oauth?.expiresAt = expiry > 10_000_000_000 ? expiry : expiry * 1_000
@@ -127,29 +174,43 @@ enum ClaudeOAuthService {
     }
 }
 
-/// Coalesces concurrent usage requests for the same Claude snapshot, including token rotation.
+/// Coalesces read-only usage requests per Claude snapshot and honors server rate-limit deadlines.
 actor ClaudeUsageCoordinator {
     static let shared = ClaudeUsageCoordinator()
     private var requests: [String: Task<Usage, Error>] = [:]
+    private var rateLimits: [String: Date] = [:]
     private let operation: @Sendable (Account) async throws -> Usage
+    private let now: @Sendable () -> Date
 
     /// Inject the complete operation for deterministic concurrency tests; production uses HTTP/storage.
     init(
         operation: @escaping @Sendable (Account) async throws -> Usage = {
             try await UsageService.fetchClaude($0)
-        }
+        },
+        now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.operation = operation
+        self.now = now
     }
 
     /// Fetch once per managed snapshot; overlapping callers share persistence and failures.
     /// Completed tasks are removed so a later refresh can retry transient failures.
+    /// A 429 deadline blocks both automatic and explicit retries until it passes.
     func fetch(for account: Account) async throws -> Usage {
         let key = account.credentialSnapshot ?? account.id.uuidString
         if let request = requests[key] { return try await request.value }
+        if let retryAt = rateLimits[key], retryAt > now() {
+            throw ClaudeAuthError.rateLimited(retryAt)
+        }
+        rateLimits.removeValue(forKey: key)
         let request = Task { try await operation(account) }
         requests[key] = request
         defer { requests.removeValue(forKey: key) }
-        return try await request.value
+        do {
+            return try await request.value
+        } catch ClaudeAuthError.rateLimited(let retryAt) {
+            rateLimits[key] = retryAt
+            throw ClaudeAuthError.rateLimited(retryAt)
+        }
     }
 }

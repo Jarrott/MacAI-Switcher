@@ -16,13 +16,12 @@ final class MenuBarPanelController: NSObject, NSWindowDelegate {
     static let didCloseNotification = Notification.Name("AISwitcher.menuPanelDidClose")
 
     /// Fixed dropdown width shared with `MenuContentView`.
-    static let panelWidth: CGFloat = 320
+    nonisolated static let panelWidth: CGFloat = 584
 
     private var statusItem: NSStatusItem?
     private var panel: MenuBarPanel?
     private var makeContent: (() -> AnyView)?
     private var outsideClickMonitor: Any?
-    private var escapeKeyMonitor: Any?
     private var lastContentSize: CGSize = .zero
 
     /// Whether the dropdown panel is currently presented.
@@ -63,7 +62,7 @@ final class MenuBarPanelController: NSObject, NSWindowDelegate {
     /// Present the dropdown below the status item and highlight the item.
     ///
     /// - Side effects: Rebuilds the SwiftUI content, makes the panel key without
-    ///   activating the app, and installs outside-click and Escape monitors.
+    ///   activating the app, and installs an outside-click monitor. Escape uses native responders.
     func open() {
         guard !isOpen, let makeContent, let button = statusItem?.button else { return }
 
@@ -71,19 +70,23 @@ final class MenuBarPanelController: NSObject, NSWindowDelegate {
         self.panel = panel
 
         lastContentSize = .zero
-        let root = MenuPanelRoot(content: makeContent()) { [weak self] size in
+        let maximum =
+            (button.window?.screen ?? NSScreen.main)?.visibleFrame.size
+            ?? CGSize(width: 400, height: 648)
+        let viewport = MenuPanelHostingView(
+            content: makeContent(),
+            maximumSize: CGSize(
+                width: max(1, maximum.width - 8), height: max(1, maximum.height - 8))
+        ) { [weak self] size in
             self?.contentSizeDidChange(size)
         }
-        let hostingView = NSHostingView(rootView: root)
-        hostingView.sizingOptions = []
-        hostingView.autoresizingMask = [.width, .height]
-        panel.contentView = hostingView
-        hostingView.layoutSubtreeIfNeeded()
+        panel.contentView = viewport
+        viewport.layoutSubtreeIfNeeded()
 
         // SwiftUI usually reports its measured size synchronously during the layout
         // above, before the panel is open; prefer it over the empty fitting size.
         var size = lastContentSize
-        if size.width <= 0 || size.height <= 0 { size = hostingView.fittingSize }
+        if size.width <= 0 || size.height <= 0 { size = viewport.measuredSize }
         if size.width <= 0 || size.height <= 0 {
             size = CGSize(width: Self.panelWidth, height: 200)
         }
@@ -135,6 +138,7 @@ final class MenuBarPanelController: NSObject, NSWindowDelegate {
         ]
         panel.isOpaque = false
         panel.backgroundColor = .clear
+        panel.appearance = nil  // Follow the current system light/dark appearance.
         panel.hasShadow = false
         panel.isMovable = false
         panel.animationBehavior = .none
@@ -145,20 +149,18 @@ final class MenuBarPanelController: NSObject, NSWindowDelegate {
     /// Screen frame for the dropdown anchored to the status item's menu bar slot.
     ///
     /// - Parameter size: Desired content size in points.
-    /// - Returns: A frame whose top touches the bottom of the menu bar, left-aligned
-    ///   with the status item and clamped inside the item's screen.
+    /// - Returns: A natural or screen-height-limited viewport, anchored below the item where possible
+    ///   and clamped on both axes inside visibleFrame. The native document remains scrollable.
     private func panelFrame(for size: CGSize) -> NSRect {
         guard let button = statusItem?.button, let buttonWindow = button.window else {
             return NSRect(origin: .zero, size: size)
         }
         let anchor = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
-        var x = anchor.minX
-        let y = buttonWindow.frame.minY - size.height
         if let visible = (buttonWindow.screen ?? NSScreen.main)?.visibleFrame {
-            x = min(x, visible.maxX - size.width - 4)
-            x = max(x, visible.minX + 4)
+            return MenuPanelLayout.frame(content: size, anchor: anchor, visibleFrame: visible)
         }
-        return NSRect(x: x, y: y, width: size.width, height: size.height)
+        return NSRect(
+            x: anchor.minX, y: anchor.minY - size.height, width: size.width, height: size.height)
     }
 
     /// Record the content size and, while open, keep the panel's top edge attached to
@@ -179,24 +181,14 @@ final class MenuBarPanelController: NSObject, NSWindowDelegate {
         ) { [weak self] _ in
             Task { @MainActor in self?.close() }
         }
-        escapeKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) {
-            [weak self] event in
-            guard let self, event.keyCode == 53, event.window === self.panel else {
-                return event
-            }
-            self.close()
-            return nil
-        }
+        // Escape travels through native text input / local popovers first. The panel's
+        // cancelOperation is the final fallback, so IME marked text is never intercepted here.
     }
 
     private func removeMonitors() {
         if let outsideClickMonitor {
             NSEvent.removeMonitor(outsideClickMonitor)
             self.outsideClickMonitor = nil
-        }
-        if let escapeKeyMonitor {
-            NSEvent.removeMonitor(escapeKeyMonitor)
-            self.escapeKeyMonitor = nil
         }
     }
 
@@ -277,21 +269,5 @@ private final class MenuBarPanel: NSPanel {
 
     override func cancelOperation(_ sender: Any?) {
         onCancel?()
-    }
-}
-
-/// Hosts the dropdown content and reports its natural size to the controller.
-private struct MenuPanelRoot: View {
-    let content: AnyView
-    let onSizeChange: (CGSize) -> Void
-
-    var body: some View {
-        content
-            .fixedSize(horizontal: false, vertical: true)
-            .onGeometryChange(for: CGSize.self) { proxy in
-                proxy.size
-            } action: { size in
-                onSizeChange(size)
-            }
     }
 }

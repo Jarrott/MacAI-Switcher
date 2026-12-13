@@ -72,6 +72,9 @@ final class GeminiAuthenticationTests: XCTestCase {
         }
     }
 
+    private static let syntheticDiscoveryURL = URL(string: "https://example.invalid/discovery")!
+    private static let syntheticQuotaURL = URL(string: "https://example.invalid/quota")!
+
     private let syntheticClient = GeminiOAuthClientCredentials(
         clientID: "synthetic-client-id.apps.googleusercontent.com",
         clientSecret: "synthetic-client-secret"
@@ -120,10 +123,25 @@ final class GeminiAuthenticationTests: XCTestCase {
             transport: server.send,
             credentialsResolver: { _ in client }
         )
-        return try await UsageService.fetchGemini(fixture.account, coordinator: coordinator)
+        // Compatibility coverage for the unused OAuth coordinator, never a product usage entry.
+        let (data, _, _) = try await coordinator.send(
+            URLRequest(url: Self.syntheticDiscoveryURL), for: fixture.account)
+        let discovery = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+        let parsed = UsageService.parseGeminiCodeAssist(discovery)
+        var request = URLRequest(url: Self.syntheticQuotaURL)
+        request.httpBody = try JSONSerialization.data(withJSONObject: [
+            "project": parsed.projectID ?? ""
+        ])
+        let (quota, response, _) = try await coordinator.send(request, for: fixture.account)
+        guard response.statusCode == 200 else {
+            throw UsageService.FetchError.http(response.statusCode)
+        }
+        return UsageService.parseGemini(
+            try JSONSerialization.jsonObject(with: quota) as? [String: Any] ?? [:],
+            discoveredPlan: parsed.plan)
     }
 
-    func testFetchGeminiParsesCodeAssistAndQuotaAndUpdatesPlan() async throws {
+    func testLegacyCoordinatorSyntheticProtectedRequestsRemainCompatible() async throws {
         let fixture = try Fixture(auth())
         defer { fixture.cleanUp() }
         let server = Server([
@@ -139,13 +157,25 @@ final class GeminiAuthenticationTests: XCTestCase {
 
         let requests = await server.requests
         XCTAssertEqual(requests.count, 2)
-        XCTAssertEqual(requests[0].url, UsageService.geminiLoadCodeAssistURL)
-        XCTAssertEqual(requests[1].url, UsageService.geminiRetrieveQuotaURL)
+        XCTAssertEqual(requests[0].url, Self.syntheticDiscoveryURL)
+        XCTAssertEqual(requests[1].url, Self.syntheticQuotaURL)
         let quotaPayload = try XCTUnwrap(
             try JSONSerialization.jsonObject(with: XCTUnwrap(requests[1].httpBody))
                 as? [String: String]
         )
         XCTAssertEqual(quotaPayload["project"], "synthetic-proj")
+    }
+
+    func testSubscriptionUsageNeverSendsPrivateRequestsOrRefreshesOAuth() async throws {
+        let fixture = try Fixture(auth(expired: true))
+        defer { fixture.cleanUp() }
+        let server = Server([])
+        let client = syntheticClient
+        let coordinator = GeminiAuthCoordinator(
+            store: fixture.store, transport: server.send, credentialsResolver: { _ in client })
+        _ = try? await UsageService.fetchGemini(fixture.account, coordinator: coordinator)
+        let requests = await server.requests
+        XCTAssertTrue(requests.isEmpty, "Ordinary Gemini usage must not access private services")
     }
 
     func testExpiredTokenRefreshesWithFormEncodingAndPersistsToSnapshotAndLive() async throws {
@@ -275,7 +305,7 @@ final class GeminiAuthenticationTests: XCTestCase {
             transport: server.send,
             credentialsResolver: { _ in client }
         )
-        let req = URLRequest(url: UsageService.geminiRetrieveQuotaURL)
+        let req = URLRequest(url: Self.syntheticQuotaURL)
 
         for _ in 0..<2 {
             do {
@@ -315,7 +345,7 @@ final class GeminiAuthenticationTests: XCTestCase {
             },
             credentialsResolver: { _ in client }
         )
-        let req = URLRequest(url: UsageService.geminiRetrieveQuotaURL)
+        let req = URLRequest(url: Self.syntheticQuotaURL)
 
         try await withThrowingTaskGroup(of: Void.self) { group in
             for _ in 0..<10 {
@@ -366,7 +396,7 @@ final class GeminiAuthenticationTests: XCTestCase {
             to: store.accountsFileURL
         )
 
-        let manager = AccountsManager(ephemeral: true, geminiStore: store) { _ in
+        let manager = isolatedAccountsManager(at: dir, ephemeral: true, geminiStore: store) { _ in
             Usage(
                 fiveHour: UsageWindow(usedFraction: 0.2, resetsAt: nil),
                 sevenDay: UsageWindow(usedFraction: 0.1, resetsAt: nil),

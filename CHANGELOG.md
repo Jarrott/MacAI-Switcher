@@ -1,5 +1,121 @@
 # Changelog
 
+## Native frosted dual-layout candidate (2026-12-12, not installed)
+
+- Add adaptive full-strength behind-window material with safe opaque accessibility/hidden-host fallback.
+- Add equal native platform tabs and transient 584 pt grid / 420 pt grouped layout controls;
+  narrow screens fall back safely and a single account detail occupies the grid's full width.
+- Unify every quota window as a stacked 14-block remaining row with precise partial fills,
+  full percentages and reset metadata; unknown remains distinct from zero.
+- Keep real production callbacks, UUID/pending/recovery guards, saved ordering and independent
+  official CLI semantics. CLI appears in All/Gemini; explicit locate reveals that scope.
+- Add callback-driven native, segment, scope and material regressions. Hidden previews are
+  fallback captures or labeled controlled-blur references, not live WindowServer proof.
+
+## Brand-card visual checkpoint (2026-12-12, not installed)
+
+- Restore company/product headers, 30 pt official artwork, plan capsules and wide separate
+  remaining-quota meters. Use quiet explicit switch and fixed toolbar controls.
+- Reveal search from its icon or ⌘F, retain active-query clearing, and combine current-account
+  and unbound CLI destinations in navigation; remove redundant default counts/rows.
+- Keep pending/cache/error distinctions, full detail metadata and Google four-window values.
+  Services, models, R1 recovery and command guards are unchanged.
+- Compare actual native 1x 600 pt viewports against preserved r5/r2 source renders, with
+  related UI/state checks; visual approval and real input verification remain separate.
+- Clarify current documentation: Antigravity's four quota rows show remaining by default;
+  details retain full used/remaining and source/sample/reset metadata. Search expands via
+  its icon or ⌘F and keeps nonempty queries visible.
+
+
+## Multi-account menu candidate r2 (2026-12-12)
+
+- Resolve only a recovered account's stale menu switch error when its real provider active
+  UUID changes through Settings or another existing entry point, on reopen, or on an
+  idempotent active-account retry; keep other failures and in-flight provider guards.
+- Use short localized Settings labels with the full accessible name in the fixed footer.
+- Add real isolated recovery/interleaving tests and callback-driven native panel convergence
+  coverage; document host measurement and scroll-task behavior. No credential/service changes.
+
+## Multi-account menu candidate (2026-12-12)
+
+- Adopt a 400 pt compact grouped menu with fixed search/provider scope and common actions,
+  one native scrolling document, natural short height and a 640 pt/screen bound.
+- Separate UUID-based browsing from explicit per-provider switching; add Locate current,
+  an independent CLI scroll shortcut, pending guards and row-local switch failures.
+- Preserve remaining/unknown/cache/sample semantics and all four official Google windows;
+  show full metadata and confirmed Codex reset actions in one expanded account detail.
+- Restrict drag to grips, disable it during search, bound the existing explicit switcher
+  submenu and let native text/IME responders consume Escape before clear/close.
+- Keep r5 opaque surfaces and native gutter handling. Add real native-host geometry and
+  isolated command tests; physical input/AX coverage remains separately blocked under the
+  background-only constraint. No service, model, credential or network contract changes.
+
+## Menu readability candidate r5 (2026-12-12)
+
+- Use the existing opaque dark menu fill in both the live main menu and its native
+  scrolling viewport, preventing background text from leaking through partial material alpha.
+  Keep the existing palette/font sizes and cover legacy scrollbar gutters too.
+- Move the independent current CLI observation into the Google section after saved accounts;
+  keep all four pool/window readings and a visible unconfirmed/unbound label by default.
+- Put full source/sample/reset metadata, context and detailed Google errors in native
+  accessible disclosures; keep pending status visible without repeated long orange warnings.
+  Match disclosure chevrons to the existing dark surface in either system appearance.
+- Preserve provider/account order, account selection, quota semantics, official readers,
+  identity isolation and all credential/cache behavior. No account data migration.
+- Add native panel/scroll/hosting backdrop-composition, compact-default and disclosure
+  remeasurement tests. These use local high-contrast fixtures and controlled disclosure
+  state; they are not normal-menu WindowServer capture or hardware-input verification.
+
+## Official Google usage candidate r4 (2026-12-12)
+
+- Keep the first native menu's local overlay style after AppKit's delayed preference
+  notification, without changing system scrollbar preferences.
+- Measure actual legacy scrollbar occupancy when sizing the panel; reflow menu width
+  and remeasure height if the screen constrains it. Preserve full right edges, dates,
+  shortcuts and bottom actions across style changes and short/long content.
+
+## Official Google usage candidate r3 (2026-12-12)
+
+- Unify statusLine identity/version/value/age checks across menu, discovery, import and
+  refresh. Reject future/stale/legacy updates and recover poisoned future cache with a
+  genuinely trusted current event; clear only that account's corresponding usage error.
+- Keep exact accepted events successful on subsequent refresh using memory-only
+  acknowledgements, without re-stamping cache or trusting arbitrary equal disk values.
+- Cap menu placement to the screen visible frame on both axes and scroll tall content;
+  short menus keep their natural size and no quota rows or actions are removed.
+- Spawn official quota commands in a dedicated process group and clean up resistant
+  descendants on normal exit, timeout, overflow and cancellation, without name-based kills.
+- Isolate recorder errors from the original chained command; retain locked atomic writes.
+  Ignore removed-account callbacks and extract related state/models/fixtures so the
+  manager satisfies the 1000-line limit without deleting documentation.
+
+## Official Google usage candidate r2 (2026-12-11)
+
+- Publish identity-less official CLI readings in a separate read-only current-session
+  card, with explicit unconfirmed identity, individual pools/windows, used/remaining
+  percentages, source and successful sample/reset times. Saved accounts remain isolated.
+- Keep this observation in memory only; failed/empty queries retain its previous sample
+  and mark it pending. A new process starts without an assumed CLI identity or sample.
+- Cover manager refresh, concurrent reads, consecutive contexts, failure/recovery and
+  restart. Extend opt-in real-response verification through the manager and bilingual
+  offscreen product components without reading real saved accounts.
+
+## Official Google usage candidate (2026-12-11)
+
+- Stop all ordinary Gemini subscription usage requests to private Google services,
+  including OAuth refresh/fallback; preserve account discovery, import and switching.
+  Link to official `/stats model` guidance and keep API-key quota separate.
+- Query official `agy usage --json` with safe argv, version gate, deadlines, bounded
+  output and global coalescing/cooldown. Current 1.5.29 output lacks identity, so
+  command success cannot update a saved account. Preserve cache with explicit guidance.
+- Render Antigravity model pools/windows independently with used/remaining values,
+  source, last-success time, stale/pending state and separate reset timestamps.
+- Fix empty/invalid statusLine events re-stamping old quota; version new recordings,
+  safely upgrade installed hooks and require newer matching-email samples for recovery.
+- Add isolated red/green regressions, optional allowlisted official CLI verification,
+  bilingual Google previews and preference-safe offscreen rendering. Claude r4 recovery
+  and existing Codex/Claude percentage behavior are retained.
+
 ## Unreleased
 
 ### Added
@@ -24,6 +140,29 @@
 
 ### Fixed
 
+- Bind terminal Claude usage failures to the actual failed request's account and
+  credential generation, including its single retry. A delayed old 401 no longer
+  locks a valid login imported during that request; unchanged rejections remain held.
+- Clarify README recovery: Codex/Gemini CLI renew tokens automatically, while Claude
+  usage follows CLI-renewed shared credentials without exchanging their refresh tokens.
+- Cap excessive Claude Retry-After numeric/date waits at 24 hours before Date arithmetic,
+  preventing extreme headers from stalling usage for years. Keep valid zero and normal
+  delays, the existing invalid-header fallback, and process-local backoff/login holds.
+  Add manager/coordinator regressions proving capped recovery updates payload/time and clears errors.
+- Make Claude usage read shared CLI credentials without exchanging their refresh
+  tokens or writing live storage. All current Claude login/import paths share a chain;
+  inactive snapshots are not exclusive. A 401 now distinguishes pending CLI renewal
+  from known ended/missing refresh credentials, preserving cached readings honestly.
+- Recover automatically when related CLI replacements appear, including after a
+  prior login hold. Preserve known predecessor metadata across same-generation startup
+  discovery so delayed stale Keychain reads cannot roll a saved successor backward.
+- Reject empty/unknown successful usage payloads; preserve the last reading and its
+  timestamp. Distinguish unavailable quota, permission, rate limit, network and schema
+  errors with English/Chinese text, visible cached/busy state and Retry-After backoff.
+- Add a separate-process synthetic shared-refresh counterexample and regressions for
+  fallback/Keychain recovery, four simulated 8-hour TTLs with CLI publications, restart,
+  clock skew, account isolation and cache correctness. These are not live 24-hour tests.
+
 - Recover Codex usage from stale credential snapshots by adopting matching live CLI
   rotations before requests and after 401. Share token exchanges between usage and
   reset redemption; never exchange the old refresh token again after proactive renewal.
@@ -35,7 +174,7 @@
   name or cached usage; keep reset retries on the original idempotency key.
 
 - Stop Claude accounts from multiplying and from signing themselves out. Claude's
-  credential carries no account identifier and rotates both tokens on every refresh,
+  credential may lack an account identifier and can replace both tokens on refresh,
   so the switcher's token-derived identifier changed under an unchanged account:
   each rotation produced a new snapshot and a second identical "Claude" row, while
   the stale row kept presenting a retired refresh token every five minutes. Accounts
@@ -55,6 +194,11 @@
   instead of a fixed 200-point fallback that clipped the dropdown under the menu bar.
 
 ### Changed
+
+- Allow `build-app.sh release` to forward SwiftPM options such as `--scratch-path`
+  and `--cache-path` to keep candidate build products and caches in chosen directories.
+- Add the synthetic `AISWITCHER_SCENARIO=claude-usage-error` preview for English and
+  Chinese renewal/usage recovery messaging.
 
 - Give the optional Codex client a rounded four-sided input border, terminal-matched
   background and balanced padding. Preserve editing behavior and keep AI hints

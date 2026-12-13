@@ -3,8 +3,7 @@
 **Track quota, switch accounts, and organize Codex, Claude, and Gemini logins from your Mac’s menu bar.**
 
 Keep multiple AI CLI logins in one compact native menu-bar panel—view remaining
-capacity and reset dates, track Gemini usage from **Antigravity CLI (`agy`)** or
-**Gemini CLI (`gemini`)**, drag to reorder accounts and provider sections, and
+capacity and reset dates, track Antigravity quota through official CLI channels and manage **Gemini CLI (`gemini`)** logins, drag to reorder accounts and provider sections, and
 switch active credentials independently. Built with Swift 6, SwiftUI, and AppKit
 for macOS 14+, with English and Simplified Chinese interfaces.
 
@@ -24,16 +23,16 @@ for macOS 14+, with English and Simplified Chinese interfaces.
 - **Three providers, independent active slots.** Manage **OpenAI Codex**,
   **Anthropic Claude**, and **Google Gemini** in one menu bar app, each tracking
   its own active account independently.
-- **Gemini via Antigravity (`agy`) and Gemini CLI (`gemini`).**
-  - **Antigravity CLI (`agy`)**: one-click setup installs a minimal `statusLine`
-    hook that automatically records each signed-in Google account’s email, plan
-    tier, and 5-hour / 7-day Gemini quota—without reading Keychain secrets or
-    conversation data.
-  - **Gemini CLI (`@google/gemini-cli`)**: discovers, snapshots, switches, and
-    refreshes `~/.gemini/oauth_creds.json` accounts and fetches Pro / Flash
-    daily quota buckets.
+- **Separate Antigravity and Gemini CLI products.**
+  - **Antigravity (`agy`)**: bounded official `agy usage --json` queries (>= 1.5.22).
+    Current output has no account identity, so saved cards retain cache and show
+    attribution unavailable. New matching-email events from the official `statusLine`
+    hook can independently update a card, with separate Gemini and Claude/GPT pools.
+  - **Gemini CLI**: discover, import and switch saved logins. Automatic subscription
+    quota is unavailable; use the linked official `/stats model` instructions.
+    Usage refresh never accesses private Google services or exchanges CLI OAuth.
 - **Drag-and-drop ordering everywhere.** Drag provider section headers to
-  reorder sections (Codex / Claude / Gemini) and drag account cards to reorder
+  reorder sections (Codex / Claude / Gemini) and use account grips to reorder
   logins within each provider—in both the menu-bar dropdown and **Account
   Settings** (plus keyboard-accessible move controls). Saved order persists in
   `accounts.json` and stays synchronized with the hover account submenu.
@@ -44,11 +43,12 @@ for macOS 14+, with English and Simplified Chinese interfaces.
 - **Flexible account onboarding & recovery.** Add logins via one-click
   Antigravity (`agy`) tracking, isolated browser OAuth (`codex` / `gemini`) or
   CLI OAuth (`claude`), importing the current CLI login, or importing a
-  credential JSON file. Expired tokens refresh automatically, matching CLI
-  rotations are adopted, and reauthorizing an account updates it in place.
+  credential JSON file. Codex tokens renew automatically; Claude usage
+  reads credentials renewed by Claude Code. Matching CLI rotations are adopted,
+  and reauthorizing an account updates it in place.
 - **Confirmed Codex reset credits.** View available Codex manual reset credits
   and redeem one only after an explicit confirmation alert.
-- **Native macOS experience.** Translucent AppKit menu panel, 5-minute
+- **Native macOS experience.** Readable dark AppKit menu panel, 5-minute
   background refresh, manual refresh (`⌘R`), custom account names, Launch at
   Login (`⌘L`), persistent SQLite total runtime, and instant English / Chinese
   switching. Zero third-party Swift package dependencies.
@@ -62,7 +62,7 @@ for macOS 14+, with English and Simplified Chinese interfaces.
 | Operating system | macOS 14 Sonoma or later |
 | Build tools | Swift 6.0+ and a macOS SDK (Xcode or Command Line Tools) |
 | Providers | Any combination of Codex CLI (`codex`), Claude Code (`claude`), Antigravity CLI (`agy`), and/or Gemini CLI (`gemini`) |
-| Network | Required for browser OAuth, Codex/Claude/Gemini CLI quota refresh, and Codex reset credits |
+| Network | Required for browser OAuth, Codex/Claude/official Antigravity quota refresh, and Codex reset credits |
 
 You only need the providers you actually use.
 
@@ -122,23 +122,43 @@ When `agy` is installed on your Mac:
    - All existing `agy` settings remain untouched, the built-in status line
      stays visible, and any pre-existing custom `statusLine.command` is chained.
 2. Start a new `agy` session (or run `/statusline` in an open session), then
-   send a prompt or run `/usage`.
+   run `/usage` without sending a model prompt.
 3. Open the AI Switcher menu bar icon or press **Refresh Now (`⌘R`)** to see
-   your recorded **Google / Gemini** email, plan badge, 5-hour / 7-day
-   remaining quota bars, and reset dates.
+   your recorded **Antigravity** account, separate model pools, 5-hour / weekly
+   windows and remaining percentages. Open the account details for complete used/remaining
+   percentages, source, sample time and per-window reset times.
 
 `agy` manages its own OS keyring sign-in. To switch Google accounts in `agy`,
 run `/logout` inside `agy` and sign in again—AI Switcher keeps a separate card
 for each recorded Google account automatically.
 
+### Find and browse multiple accounts
+
+The search icon or `⌘F` expands search in the fixed header; a nonempty query and its clear
+control stay visible. Provider scope stays visible. Add, Settings and Refresh stay in the
+light bottom toolbar. Four equal platform tabs only filter saved order. The adaptive native
+material follows system light/dark appearance; reduced transparency/contrast or unavailable
+material uses a readable opaque fallback.
+The default 584 pt two-column overview can switch to a 420 pt grouped single column;
+constrained screens safely use the single column. There is one bounded native scrolling
+document (maximum 640 pt, reduced on small screens). Quotas use stacked 5h/7d rows of
+14 precisely filled blocks, remaining percentage and short reset date; narrow cells move
+the date below. Unknown is --%, distinct from 0%. Account titles open one UUID detail
+without switching: full-width with Back in the grid, inline in the single column. **Locate current**
+clears search and selects a provider; **Current CLI · Unbound** in the navigation menu scrolls to the independent
+read-only four-window report, clearing search and revealing Gemini scope when needed.
+The CLI is visible in All/Gemini only. Neither action changes credentials. More contains runtime,
+Launch at Login and Quit. Search/scope/detail state resets when reopening the menu.
+See the [interaction and verification contract](docs/MULTI_ACCOUNT_MENU.md).
+
 ### Reorder accounts and provider sections
 
-- **In the menu-bar dropdown**:
-  - Drag any **provider section header** (OpenAI / Anthropic / Google) up or
+- **In the menu-bar dropdown** (choose Order or the single-column toolbar control first):
+  - Drag a **provider header’s trailing grip** (OpenAI / Anthropic / Google) up or
     down to reorder provider groups.
-  - Drag an account card’s **trailing drag handle (`≡`)** or its display-only
-    **usage rows** to reorder accounts within that provider. Clicking the
-    account title row continues to switch accounts normally.
+  - Drag an account’s **trailing grip (`≡`)** to reorder within its provider.
+    Title/chevron buttons browse details; usage values do not drag or switch.
+    Search disables reordering. A provider scope without search retains its full group.
 - **In Account Settings**:
   - Drag account rows within each provider section to reorder them.
   - Drag provider section headers—or use the keyboard-accessible **↑ / ↓**
@@ -149,11 +169,15 @@ for each recorded Google account automatically.
 
 ### Switch accounts
 
-1. Click an account’s **title row**, or hover **Account Settings** and choose a
+1. Press an account’s explicit **Switch** button, or hover **Account Settings** and choose a
    login from the submenu.
 2. Confirm the **✓** beside the active account. Codex, Claude, and Gemini each
    maintain their own active selection.
 3. Launch a CLI session that loads the selected credential.
+
+If a previously failed account is successfully activated through Account Settings, its old
+menu error clears automatically. Other unresolved failures remain visible. The fixed footer's
+short **Settings** label keeps the same Account Settings action and hover switcher.
 
 Before replacing a live credential, AI Switcher snapshots the current live
 credential so CLI token rotations are never lost. Already-running CLI sessions
@@ -163,9 +187,16 @@ optional zsh wrapper and session recovery steps.
 
 ### Read usage, reset credits, and shortcuts
 
-- Percentages represent **remaining quota**: red `< 10%`, yellow `10%–50%`,
+- Codex/Claude percentages represent **remaining quota**: red `< 10%`, yellow `10%–50%`,
   green `> 50%`. Missing values stay `--%` / `--`.
-- Usage bars and dates are display-only (and draggable when reordering).
+- Antigravity shows **remaining percentages** and meters per pool/window by default;
+  account details retain complete **Used X% / Remaining Y%**, source, sample and reset times.
+  The independent, unbound current CLI section follows saved Google accounts and keeps
+  all four remaining-quota rows visible. Its **Source & time details** expands complete
+  used/remaining percentages, full sample/reset times, source explanations and any
+  pending-update error. Source and sample time are separate from reset time. Samples older
+  than 15 minutes remain cached / awaiting update; legacy hook timestamps are unverified.
+- Usage bars and dates are display-only; only explicit grips reorder accounts.
 - A positive Codex reset-credit count renders as a separate row that opens an
   explicit confirmation alert before consuming a credit.
 - Refresh errors retain the last successful usage snapshot alongside an inline
@@ -187,7 +218,7 @@ Keyboard shortcuts while the menu is open:
 | Supported CLI | Codex CLI (`codex`) | Claude Code (`claude`) | Antigravity CLI (`agy`) and/or Gemini CLI (`gemini`) |
 | Credential / data source | `~/.codex/auth.json` | macOS Keychain `Claude Code-credentials` | `agy` `statusLine` cache (`antigravity-usage.json`) and/or `~/.gemini/oauth_creds.json` |
 | Additional local files | Identity parsed from credential JWT | Fallback `~/.claude/.credentials.json`; read-only `~/.claude.json` | `~/.gemini/antigravity-cli/settings.json` (`agy`); `~/.gemini/google_accounts.json` (`gemini`) |
-| Quota windows | 5-hour / 7-day | 5-hour / 7-day | 5-hour / 7-day (`agy`); Pro / Flash daily (`gemini`) |
+| Quota windows | 5-hour / 7-day | 5-hour / 7-day | Separate 5-hour / weekly pools (`agy`); automatic subscription usage unavailable (`gemini`) |
 | Account switching | Supported (isolated `CODEX_HOME` OAuth) | Supported (system Keychain writer) | Supported for `gemini` CLI (`GEMINI_CLI_HOME`); `agy` switches via `/logout` |
 | Manual reset credits | Supported when provided | Not supported | Not supported |
 | Independent active slot | Yes | Yes | Yes |
@@ -198,13 +229,17 @@ Notes:
   profiles are not managed by the Codex store.
 - Claude switching requires an initialized, writable Keychain item; a fallback
   file alone cannot complete a switch on macOS.
-- Gemini CLI token refresh resolves public desktop OAuth client metadata from
-  the local `gemini` CLI package (or `GEMINI_OAUTH_CLIENT_ID` /
-  `GEMINI_OAUTH_CLIENT_SECRET`); no OAuth client secret is stored in this
-  repository.
-- Codex, Claude, and Gemini CLI usage endpoints are undocumented provider
-  backend APIs and may change; `agy` uses its officially documented `statusLine`
-  contract. Details are in [API.md](docs/API.md).
+- Antigravity quota uses official CLI/statusLine channels. The current `agy usage`
+  response has no account identity and is never bound using a saved email or active
+  checkmark. Only a newer, fresh, matching-email statusLine sample updates a saved card.
+  A separate read-only **Current official CLI session** card displays the latest official
+  observation without creating or selecting an account. It labels identity as unconfirmed,
+  retains successful values/time on failure, and is cleared on process restart.
+  Menu/discovery/refresh share the same event trust rule; valid recovery clears the
+  owning card's error. Tall menus scroll within the screen without removing quota or actions.
+  Native scrollbar space is included in sizing so dates, card edges and shortcuts remain visible.
+- Codex and Claude usage endpoints remain undocumented provider backend APIs. Ordinary
+  Gemini usage no longer uses private backends. Details are in [API.md](docs/API.md).
 
 ## Local data and credentials
 
@@ -237,9 +272,9 @@ checkpoints every minute and on normal exit; see
 | `swift build --show-bin-path` says `Could not find Package.swift` | Run the command from the repository root (`cd /path/to/AI-Switcher`), or launch the built `.app` directly by its full path. |
 | No window appears after launch | Look for the switch icon in the macOS menu bar; this is a menu-bar-only app without a Dock icon. |
 | Gemini says `gemini` CLI is not installed | If you use **Antigravity CLI (`agy`)**, click **Enable Antigravity (`agy`) Usage Recording** instead. If you use **Gemini CLI**, install it via `npm install -g @google/gemini-cli` or `brew install gemini-cli`. |
-| Enabled `agy` recording, but no Gemini card appears yet | Open a fresh `agy` session (or run `/statusline` in an existing one) and send a prompt or run `/usage`, then click the AI Switcher menu bar icon or press `⌘R`. |
+| Enabled `agy` recording, but no Gemini card appears yet | Open a fresh `agy` session (or run `/statusline` in an existing one) and run `/usage`, then click the AI Switcher menu bar icon or press `⌘R`. |
 | Codex reports an expired login or 401 | Press **Refresh Now (`⌘R`)**, or use **Import Current Login**. If authorization was revoked, sign in with the browser to the **same account**; its row, custom name, order, and cached usage are preserved. |
-| Claude cannot refresh or activate | Import a valid current CLI login or sign in again. A missing Keychain item must be created by Claude’s own login flow first. For permission prompts or ACL repair, see [Claude Keychain recovery](docs/FUNCTIONAL.md#claude-keychain-recovery). |
+| Claude cannot refresh or activate | Usage observes the shared CLI login without competing for refresh tokens. After a usage 401, the last reading and its time remain visible while waiting for Claude Code to publish a related replacement. Idle CLI logins may stay pending; an ended login needs the existing authorized import/sign-in flow. See [recovery policy](docs/FUNCTIONAL.md#claude-shared-login-recovery) and [verification limits](docs/CLAUDE_SESSION_RECOVERY.md). |
 | An already-open Codex terminal keeps using the old account | See [Codex terminal integration](docs/CODEX_TERMINALS.md); existing sessions do not switch automatically. |
 | Quota or reset credits show `--%` / unavailable | Check the inline account error and press `⌘R`. Missing fields remain unknown and are never converted to zero. |
 
@@ -253,9 +288,20 @@ swift test
 ./build-app.sh release
 ```
 
-All 103 unit tests use synthetic payloads, injected transports, and isolated
-temporary directories—no real accounts, Keychain items, or network calls are
-used.
+Normal unit tests use synthetic payloads, injected transports, and isolated
+temporary directories; the opt-in official CLI verification test is skipped.
+To run that separate read-only check, set `AISWITCHER_VERIFY_AGY_REPORT` to an
+output JSON path, set `AISWITCHER_RENDER=verification` to isolate language preferences,
+and filter `OfficialGoogleLiveVerificationTests`. It runs one official quota query,
+compares that same in-memory response with the parser and manager, and renders bilingual
+current-session components and menus. Only allowlisted metrics and these images are
+written; saved accounts in the menu are synthetic isolation fixtures. Command success
+is not account-attribution proof.
+
+Run `swift test --filter ClaudeSessionRecoveryTests` for the cross-TTL recovery
+regressions. These advance an injected clock; they do not claim a real 24-hour run.
+`./build-app.sh release --scratch-path /path/to/build --cache-path /path/to/cache`
+keeps a candidate bundle and SwiftPM cache in explicitly chosen locations.
 
 ### Offscreen UI previews
 
@@ -274,6 +320,8 @@ Previews use synthetic data by default and do not modify `accounts.json` or
 | Variable | Value | Purpose |
 | --- | --- | --- |
 | `AISWITCHER_SCENARIO` | `codex-auth-error` | Preview the Codex authentication recovery state |
+| `AISWITCHER_SCENARIO` | `google-usage` | Preview separate Google products and pool/source/stale states |
+| `AISWITCHER_SCENARIO` | `claude-usage-error` | Preview a retryable Claude usage authorization error with cached quota |
 | `AISWITCHER_SURFACE` | `account-switcher` | Render the hover account submenu |
 | `AISWITCHER_REAL` | `1` | Render local persisted data (may contain personal information) |
 

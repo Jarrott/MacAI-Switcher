@@ -157,9 +157,8 @@ struct ResetCredit: Identifiable, Codable, Equatable {
     var expiresAt: Date?
 }
 
-/// Usage snapshot for two provider quota windows plus reset-credit info.
-/// Codex/Claude map `fiveHour` and `sevenDay` to 5h/7d windows; Gemini maps
-/// them to its Pro and Flash daily model quota buckets.
+/// Usage snapshot with independent Google pools and legacy two-window provider fields.
+/// Codex/Claude retain their existing consumed-fraction semantics.
 struct Usage: Codable, Equatable {
     var fiveHour: UsageWindow
     var sevenDay: UsageWindow
@@ -168,8 +167,11 @@ struct Usage: Codable, Equatable {
     var fetchedAt: Date?
     /// Available credit metadata. `nil` means the provider did not return details.
     var resetCredits: [ResetCredit]? = nil
-    /// Plan tier reported dynamically by usage endpoints (e.g. Gemini `loadCodeAssist`).
+    /// Plan tier reported dynamically by the provider.
     var discoveredPlan: PlanTier? = nil
+    /// Additive optional fields keep older persisted snapshots and rollback readable.
+    var googleQuotas: [GoogleQuota]? = nil
+    var googleSource: GoogleUsageSource? = nil
 
     static let empty = Usage(
         fiveHour: .unknown,

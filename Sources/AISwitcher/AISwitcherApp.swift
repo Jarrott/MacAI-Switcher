@@ -79,7 +79,8 @@ private struct MenuDropdownRoot: View {
         MenuContentView(
             accounts: accounts,
             loc: loc,
-            onQuit: { NSApp.terminate(nil) }
+            onQuit: { NSApp.terminate(nil) },
+            browser: .live
         )
         .environment(\.locale, loc.locale)
         .id(loc.language)  // rebuild when the language changes

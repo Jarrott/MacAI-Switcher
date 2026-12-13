@@ -67,7 +67,9 @@ final class AccountSwitchingTests: XCTestCase {
     func testSwitchingCapturesARotationTheCLIPerformedBeforeOverwritingIt() async throws {
         let ada = identity("11111111-1111-1111-1111-111111111111", email: "ada@example.com")
         let bob = identity("22222222-2222-2222-2222-222222222222", email: "bob@example.com")
-        let manager = AccountsManager(ephemeral: true, claudeStore: store) { _ in .empty }
+        let manager = isolatedAccountsManager(at: directory, ephemeral: true, claudeStore: store) {
+            _ in .empty
+        }
         let adaAccount = try await manager.importCredentialData(
             provider: .claude,
             data: credential(access: "ada-1", refresh: "ada-r1", identity: ada)
@@ -97,7 +99,9 @@ final class AccountSwitchingTests: XCTestCase {
     func testSwitchingKeepsAnUnrecognizedLiveLogin() async throws {
         let ada = identity("11111111-1111-1111-1111-111111111111", email: "ada@example.com")
         let carol = identity("33333333-3333-3333-3333-333333333333", email: "carol@example.com")
-        let manager = AccountsManager(ephemeral: true, claudeStore: store) { _ in .empty }
+        let manager = isolatedAccountsManager(at: directory, ephemeral: true, claudeStore: store) {
+            _ in .empty
+        }
         let adaAccount = try await manager.importCredentialData(
             provider: .claude,
             data: credential(access: "ada-1", refresh: "ada-r1", identity: ada)
@@ -117,15 +121,19 @@ final class AccountSwitchingTests: XCTestCase {
 
     // MARK: Rejected credentials
 
-    /// A rotated refresh token stays rejected until the credential changes. Presenting
-    /// it again every five minutes is token reuse, which providers may answer by
-    /// revoking the whole token family — including the login the CLI is still using.
+    /// A known ended-login generation stays held until a replacement is observed.
+    /// Manual refresh must not blindly bypass the hold; provider reuse rules are not assumed.
     func testRejectedLoginIsNotRetriedUntilTheCredentialChanges() async throws {
         let ada = identity("11111111-1111-1111-1111-111111111111", email: "ada@example.com")
         let attempts = Counter()
-        let manager = AccountsManager(ephemeral: true, claudeStore: store) { _ in
+        let credentialStore = try XCTUnwrap(store)
+        let manager = isolatedAccountsManager(at: directory, ephemeral: true, claudeStore: store) {
+            account in
+            let fingerprint = try XCTUnwrap(
+                credentialStore.snapshotFingerprint(account.credentialSnapshot))
             await attempts.increment()
-            throw ClaudeAuthError.loginRequired
+            throw ClaudeAuthError.loginRequiredForRequest(
+                accountID: account.id, credentialFingerprint: fingerprint)
         }
         let account = try await manager.importCredentialData(
             provider: .claude,
@@ -145,7 +153,8 @@ final class AccountSwitchingTests: XCTestCase {
 
         await manager.refreshAll(retryingRejectedLogins: true)
         attempted = await attempts.count
-        XCTAssertEqual(attempted, 2, "An explicit refresh always retries")
+        XCTAssertEqual(
+            attempted, 1, "Manual refresh must not replay a definitively rejected Claude token")
 
         // A new generation — imported or adopted — releases the latch on its own.
         _ = try await manager.importCredentialData(
@@ -153,14 +162,15 @@ final class AccountSwitchingTests: XCTestCase {
             data: credential(access: "ada-2", refresh: "ada-r2", identity: ada))
         await manager.refreshAll()
         attempted = await attempts.count
-        XCTAssertEqual(attempted, 3)
+        XCTAssertEqual(attempted, 2)
     }
 
     /// Transient failures are not login failures and must keep being retried.
     func testTransientFailuresAreNotLatched() async throws {
         let ada = identity("11111111-1111-1111-1111-111111111111", email: "ada@example.com")
         let attempts = Counter()
-        let manager = AccountsManager(ephemeral: true, claudeStore: store) { _ in
+        let manager = isolatedAccountsManager(at: directory, ephemeral: true, claudeStore: store) {
+            _ in
             await attempts.increment()
             throw ClaudeAuthError.network
         }

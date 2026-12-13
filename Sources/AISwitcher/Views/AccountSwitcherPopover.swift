@@ -13,7 +13,35 @@ struct AccountSwitcherPopover: View {
     @State private var hoveredAccountID: UUID?
     @State private var settingsHovering = false
 
+    @State private var documentHeight: CGFloat = 1
+    @State private var gutter: CGFloat = 0
+    @Environment(\.menuPanelMaximumSize) private var maximumSize
+    @Environment(\.menuPanelScrollerStyle) private var style
+
+    /// Saved-account switcher with one bounded list and a fixed management action.
+    /// Its explicit switching semantics are retained; rendering never activates an account.
     var body: some View {
+        let width = min(252, maximumSize.width)
+        VStack(alignment: .leading, spacing: 0) {
+            Text(loc.string("menu.account_switcher"))
+                .font(.system(size: 11.5)).foregroundStyle(.secondary).padding(10)
+            MenuDocumentViewport(
+                content: AnyView(accountRows), contentWidth: width,
+                style: style, request: nil
+            ) { size in
+                documentHeight = size.height
+                gutter = max(0, size.width - width)
+            }
+            .frame(height: min(documentHeight, max(1, min(480, maximumSize.height - 90))))
+            managementAction
+        }
+        .frame(width: min(width + gutter, maximumSize.width))
+        .menuGlassPanel(solidBackground: solidBackground, cornerRadius: 12, castsShadow: true)
+        .presentationBackground(.clear)
+        .environment(\.locale, loc.locale)
+    }
+
+    private var accountRows: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(accounts.orderedAccounts) { account in
                 Button {
@@ -34,13 +62,19 @@ struct AccountSwitcherPopover: View {
 
                         Spacer(minLength: 4)
                     }
-                    .foregroundStyle(.white.opacity(0.97))
+                    .foregroundStyle(.primary)
                     .padding(.horizontal, 11)
                     .padding(.vertical, 7)
                     .contentShape(Rectangle())
                     .background(rowBackground(isHovered: hoveredAccountID == account.id))
                 }
                 .buttonStyle(.plain)
+                .disabled(AntigravityUsageStore.isAntigravityAccountID(account.accountID))
+                .help(
+                    AntigravityUsageStore.isAntigravityAccountID(account.accountID)
+                        ? loc.string("menu.agy_read_only") : Self.title(for: account)
+                )
+                .accessibilityIdentifier("switcher.account.\(account.id)")
                 .onHover { isHovering in
                     hoveredAccountID = isHovering ? account.id : nil
                 }
@@ -48,6 +82,13 @@ struct AccountSwitcherPopover: View {
                     accounts.isActive(account) ? loc.string("card.active") : ""
                 )
             }
+
+        }
+        .padding(.vertical, 4)
+    }
+
+    private var managementAction: some View {
+        VStack(spacing: 0) {
 
             Rectangle()
                 .fill(Color.white.opacity(0.15))
@@ -64,7 +105,7 @@ struct AccountSwitcherPopover: View {
                         .font(.system(size: 14, weight: .regular))
                     Spacer(minLength: 4)
                 }
-                .foregroundStyle(.white.opacity(0.95))
+                .foregroundStyle(.primary)
                 .padding(.horizontal, 11)
                 .padding(.vertical, 7)
                 .contentShape(Rectangle())
@@ -73,15 +114,6 @@ struct AccountSwitcherPopover: View {
             .buttonStyle(.plain)
             .onHover { settingsHovering = $0 }
         }
-        .padding(6)
-        .frame(width: 252)
-        .menuGlassPanel(
-            solidBackground: solidBackground,
-            cornerRadius: 12,
-            castsShadow: true
-        )
-        .presentationBackground(.clear)
-        .environment(\.locale, loc.locale)
     }
 
     /// Format one submenu row consistently with the account cards.

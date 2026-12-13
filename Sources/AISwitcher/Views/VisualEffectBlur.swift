@@ -1,6 +1,11 @@
 import AppKit
 import SwiftUI
 
+extension Color {
+    /// Legacy standalone viewport fallback. The main menu uses its adaptive shared material instead.
+    static let menuSolidBackground = Color(red: 0.075, green: 0.092, blue: 0.11)
+}
+
 /// Zero-size AppKit bridge that removes the opaque backing color SwiftUI can
 /// install behind a menu-bar window or popover.
 ///
@@ -116,7 +121,6 @@ private final class TransparentWindowProbeView: NSView {
 struct VisualEffectBlur: NSViewRepresentable {
     var material: NSVisualEffectView.Material = .hudWindow
     var blending: NSVisualEffectView.BlendingMode = .behindWindow
-    var alphaValue: CGFloat = 1
 
     func makeNSView(context: Context) -> NSVisualEffectView {
         let v = NSVisualEffectView()
@@ -124,7 +128,7 @@ struct VisualEffectBlur: NSViewRepresentable {
         v.blendingMode = blending
         v.state = .active
         v.isEmphasized = false
-        v.alphaValue = alphaValue
+        v.alphaValue = 1
         return v
     }
 
@@ -133,7 +137,7 @@ struct VisualEffectBlur: NSViewRepresentable {
         nsView.blendingMode = blending
         nsView.state = .active
         nsView.isEmphasized = false
-        nsView.alphaValue = alphaValue
+        nsView.alphaValue = 1
     }
 }
 
@@ -147,13 +151,12 @@ struct MenuRowBackground: View {
 
     var body: some View {
         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .fill(Color.white.opacity(isHighlighted ? 0.12 : restingOpacity))
+            .fill(Color.primary.opacity(isHighlighted ? 0.09 : restingOpacity))
     }
 }
 
-/// Reusable dark glass treatment shared by the menu and auxiliary popovers.
-/// The visual-effect view preserves desktop color and motion while the cool
-/// tint keeps text legible over bright browser windows.
+/// Adaptive full-strength native material shared by the menu and auxiliary popovers.
+/// One background covers fixed chrome and native gutters; unavailable material falls back safely.
 private struct MenuGlassPanelModifier: ViewModifier {
     let solidBackground: Bool
     let cornerRadius: CGFloat
@@ -165,35 +168,19 @@ private struct MenuGlassPanelModifier: ViewModifier {
             .background {
                 ZStack {
                     if solidBackground {
-                        Color(red: 0.075, green: 0.092, blue: 0.11)
+                        MenuMaterialBackground(opaque: true)
                     } else {
                         TransparentWindowConfigurator()
                             .frame(width: 0, height: 0)
 
-                        // Apply translucency inside AppKit so live display and
-                        // screenshots use the same WindowServer composition.
-                        VisualEffectBlur(
-                            material: .menu,
-                            blending: .behindWindow,
-                            alphaValue: 0.60
-                        )
-                        Color(red: 0.02, green: 0.04, blue: 0.06).opacity(0.32)
-                        LinearGradient(
-                            colors: [
-                                Color.white.opacity(0.00768),
-                                Color.clear,
-                                Color.black.opacity(0.01152),
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
+                        MenuMaterialBackground(opaque: false)
                     }
                 }
                 .allowsHitTesting(false)
             }
             .clipShape(shape)
             .overlay {
-                shape.strokeBorder(Color.white.opacity(0.15), lineWidth: 0.75)
+                shape.strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75)
             }
             .presentationBackground(.clear)
             .shadow(
@@ -206,10 +193,10 @@ private struct MenuGlassPanelModifier: ViewModifier {
 }
 
 extension View {
-    /// Apply the production menu glass with a solid offscreen-render fallback.
+    /// Apply native blur, or its accessibility/preview opaque fallback, without lowering window alpha.
     ///
     /// - Parameters:
-    ///   - solidBackground: Disable live blur when no WindowServer backdrop exists.
+    ///   - solidBackground: Isolate the main menu or a preview from the window behind it.
     ///   - cornerRadius: Continuous panel radius in points.
     ///   - castsShadow: Whether the panel owns the outer floating shadow.
     /// - Returns: This view styled as a consistent AI Switcher glass panel.

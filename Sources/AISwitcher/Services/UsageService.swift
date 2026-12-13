@@ -1,6 +1,6 @@
 import Foundation
 
-/// Fetches 5h / 7d usage windows from the provider back-ends.
+/// Fetches provider usage, with Google restricted to supported official CLI/statusLine channels.
 ///
 /// Endpoints and headers are taken from reverse-engineering the Codex CLI
 /// (`chatgpt.com/backend-api/wham/usage`) and Claude Code
@@ -53,13 +53,6 @@ enum UsageService {
     private static let codexConsumeResetURL = URL(
         string: "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume"
     )!
-    static let geminiLoadCodeAssistURL = URL(
-        string: "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist"
-    )!
-    static let geminiRetrieveQuotaURL = URL(
-        string: "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota"
-    )!
-
     // MARK: Public entry point
 
     /// Fetch a complete usage snapshot for one account.
@@ -67,14 +60,15 @@ enum UsageService {
     /// - Parameter account: Managed account whose saved credential is used.
     /// - Returns: Fresh provider windows and best-effort reset-credit metadata.
     /// - Throws: `FetchError` for credentials, transport, HTTP, or decoding failures.
-    /// - Side effects: May refresh and persist an expired OAuth token.
+    /// - Side effects: Codex may refresh/persist OAuth; Claude reads shared credentials.
+    ///   Antigravity runs only official quota commands. Ordinary Gemini makes no requests.
     static func fetch(for account: Account) async throws -> Usage {
         switch account.provider {
         case .codex: return try await fetchCodex(account)
         case .claude: return try await ClaudeUsageCoordinator.shared.fetch(for: account)
         case .gemini:
             if AntigravityUsageStore.isAntigravityAccountID(account.accountID) {
-                return try fetchAntigravity(account)
+                return try await fetchAntigravity(account)
             }
             return try await fetchGemini(account)
         }
@@ -322,49 +316,21 @@ enum UsageService {
 
     // MARK: Claude
 
-    /// Fetch Claude usage with one token exchange at most and one bounded 401 retry.
-    /// - Parameters: `account` owns the snapshot; store/transport overrides isolate regression tests.
-    /// - Returns: Parsed usage. Existing UI data is retained by AccountsManager on any failure.
-    /// - Throws: Sanitized Claude auth errors or usage HTTP/decoding errors.
-    /// - Side effects: Reconciles live credentials and durably saves rotated fields before use.
+    /// Read usage from CLI-owned credentials without competing for their refresh chain.
+    /// - Parameters: `account` owns the snapshot; store/clock/transport overrides isolate tests.
+    /// - Returns: Current usage, after at most one retry with a newly published CLI generation.
+    /// - Throws: Distinct waiting, login-required, permission, rate-limit or transport errors.
+    ///   Terminal failures carry this account's ID and the final request's credential fingerprint,
+    ///   including the sole new-generation retry, so delayed failures cannot reject a later import.
+    /// - Side effects: May adopt a related live generation into its snapshot. Never exchanges
+    ///   a refresh token or writes live credentials; imported snapshots do not prove exclusive ownership.
     static func fetchClaude(
         _ account: Account,
         store: ClaudeCredentialStore = .shared,
+        now: @Sendable () -> Date = { Date() },
         transport: ClaudeOAuthService.Transport = ClaudeOAuthService.send
     ) async throws -> Usage {
         var auth = try store.auth(for: account)
-        var exchanged = false
-
-        func renew(_ base: ClaudeAuth) async throws -> ClaudeAuth {
-            do {
-                let updated = try await ClaudeOAuthService.refresh(auth: base, transport: transport)
-                try store.persistRefreshedAuth(
-                    base: base, updated: updated, snapshot: account.credentialSnapshot)
-                return updated
-            } catch {
-                // Claude Code may have won the refresh race. Re-read before asking for login.
-                // Persistence failures must remain visible even if the snapshot was saved.
-                if let authError = error as? ClaudeAuthError {
-                    switch authError {
-                    case .persistence, .credentialChanged: throw error
-                    default: break
-                    }
-                }
-                if let latest = try? store.auth(for: account),
-                    ClaudeCredentialStore.fingerprint(latest)
-                        != ClaudeCredentialStore.fingerprint(base)
-                {
-                    return latest
-                }
-                throw error
-            }
-        }
-
-        if let expiry = auth.accessTokenExpiry, expiry < Date().addingTimeInterval(60) {
-            auth = try await renew(auth)
-            exchanged = true
-        }
-
         func request(_ auth: ClaudeAuth) throws -> URLRequest {
             guard let token = auth.accessToken, !token.isEmpty else {
                 throw ClaudeAuthError.missingCredentials
@@ -377,25 +343,65 @@ enum UsageService {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             return req
         }
-
+        // A locally elapsed access TTL is not evidence that the whole login has expired.
         var (data, response) = try await transport(request(auth))
         if response.statusCode == 401 {
             let latest = try store.auth(for: account)
             if ClaudeCredentialStore.fingerprint(latest) != ClaudeCredentialStore.fingerprint(auth)
             {
                 auth = latest
-            } else if !exchanged {
-                auth = try await renew(latest)
-            } else {
-                throw ClaudeAuthError.loginRequired
+                (data, response) = try await transport(request(auth))
             }
-            (data, response) = try await transport(request(auth))
         }
-        if response.statusCode == 401 { throw ClaudeAuthError.loginRequired }
-        guard (200..<300).contains(response.statusCode) else {
-            throw FetchError.http(response.statusCode)
+        switch response.statusCode {
+        case 200..<300:
+            guard let object = try? decodeJSON(data) else {
+                throw ClaudeAuthError.invalidUsageResponse
+            }
+            var usage = try validatedClaudeUsage(object)
+            usage.fetchedAt = now()
+            return usage
+        case 401:
+            guard let refresh = auth.oauth?.refreshToken, !refresh.isEmpty,
+                auth.refreshTokenExpiry.map({ $0 > now() }) ?? true
+            else {
+                guard let fingerprint = ClaudeCredentialStore.fingerprint(auth) else {
+                    throw ClaudeAuthError.missingCredentials
+                }
+                throw ClaudeAuthError.loginRequiredForRequest(
+                    accountID: account.id, credentialFingerprint: fingerprint)
+            }
+            throw ClaudeAuthError.waitingForCLI
+        case 403: throw ClaudeAuthError.permissionDenied
+        case 429:
+            throw ClaudeAuthError.rateLimited(ClaudeOAuthService.retryDate(response, now: now()))
+        default: throw ClaudeAuthError.usageHTTP(response.statusCode)
         }
-        return parseClaude(try decodeJSON(data))
+    }
+
+    /// Accept known quota windows with finite utilization, including real zero; null windows mean unavailable.
+    /// Unknown/malformed schemas never acquire a fresh timestamp or replace cached successful usage.
+    /// Provider error bodies are neither displayed nor stored.
+    static func validatedClaudeUsage(_ object: [String: Any]) throws -> Usage {
+        let windows = ["five_hour", "seven_day"].compactMap { object[$0] }
+        guard !windows.isEmpty else { throw ClaudeAuthError.invalidUsageResponse }
+        for value in windows {
+            if value is NSNull { continue }
+            guard let window = value as? [String: Any], let utilization = window["utilization"]
+            else {
+                throw ClaudeAuthError.invalidUsageResponse
+            }
+            if utilization is NSNull { continue }
+            guard let number = jsonNumber(utilization), number.isFinite, (0...100).contains(number)
+            else {
+                throw ClaudeAuthError.invalidUsageResponse
+            }
+        }
+        let usage = parseClaude(object)
+        guard usage.fiveHour.usedFraction != nil || usage.sevenDay.usedFraction != nil else {
+            throw ClaudeAuthError.usageUnavailable
+        }
+        return usage
     }
 
     /// Claude `/api/oauth/usage` response → Usage. Utilization is 0..100.
@@ -419,58 +425,13 @@ enum UsageService {
 
     // MARK: Gemini
 
-    /// Fetch Gemini CLI usage via Cloud Code Assist (`loadCodeAssist` + `retrieveUserQuota`).
-    ///
-    /// - Parameters:
-    ///   - account: Managed Gemini account whose saved OAuth snapshot authorizes requests.
-    ///   - coordinator: Shared auth coordinator handling proactive refresh and one 401 retry.
-    /// - Returns: Parsed Pro and Flash daily quota windows plus discovered subscription tier.
+    /// Ordinary Gemini subscription quota has no supported unattended integration.
+    /// Never reads credentials, refreshes OAuth, or sends backend requests, including on retry.
+    /// The optional coordinator exists only for isolated no-request compatibility tests.
     static func fetchGemini(
-        _ account: Account,
-        coordinator: GeminiAuthCoordinator = .shared
+        _ account: Account, coordinator: GeminiAuthCoordinator? = nil
     ) async throws -> Usage {
-        var loadRequest = URLRequest(url: geminiLoadCodeAssistURL)
-        loadRequest.httpMethod = "POST"
-        loadRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        loadRequest.setValue("application/json", forHTTPHeaderField: "Accept")
-        loadRequest.httpBody = try JSONSerialization.data(withJSONObject: [
-            "metadata": [
-                "ideType": "IDE_UNSPECIFIED",
-                "platform": "PLATFORM_UNSPECIFIED",
-                "pluginType": "GEMINI",
-            ]
-        ])
-
-        var projectID: String?
-        var discoveredPlan: PlanTier?
-        var loadStatusCode: Int?
-        let (loadData, loadResponse, _) = try await coordinator.send(loadRequest, for: account)
-        if (200..<300).contains(loadResponse.statusCode) {
-            if let loadPayload = try? decodeJSON(loadData) {
-                let parsed = parseGeminiCodeAssist(loadPayload)
-                projectID = parsed.projectID
-                if parsed.plan != .unknown {
-                    discoveredPlan = parsed.plan
-                }
-            }
-        } else {
-            loadStatusCode = loadResponse.statusCode
-        }
-
-        var quotaRequest = URLRequest(url: geminiRetrieveQuotaURL)
-        quotaRequest.httpMethod = "POST"
-        quotaRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        quotaRequest.setValue("application/json", forHTTPHeaderField: "Accept")
-        var quotaBody: [String: Any] = [:]
-        if let projectID { quotaBody["project"] = projectID }
-        quotaRequest.httpBody = try JSONSerialization.data(withJSONObject: quotaBody)
-
-        let (quotaData, quotaResponse, _) = try await coordinator.send(quotaRequest, for: account)
-        guard (200..<300).contains(quotaResponse.statusCode) else {
-            throw FetchError.http(
-                quotaResponse.statusCode != 0 ? quotaResponse.statusCode : (loadStatusCode ?? 500))
-        }
-        return parseGemini(try decodeJSON(quotaData), discoveredPlan: discoveredPlan)
+        throw GoogleUsageError.subscriptionUnavailable
     }
 
     /// Parse `v1internal:loadCodeAssist` project ID and subscription tier without fabricating values.
@@ -578,118 +539,20 @@ enum UsageService {
 
     // MARK: Antigravity (agy)
 
-    /// Read the latest locally recorded Antigravity CLI (`agy`) usage snapshot for one account.
+    /// Query the official CLI, then accept a new trusted statusLine sample or the identical
+    /// fresh sample explicitly acknowledged in this process. Disk-cache equality is insufficient.
+    /// Unbound CLI results never inherit identity from a saved account or active marker.
     static func fetchAntigravity(
-        _ account: Account,
-        store: AntigravityUsageStore = .shared
-    ) throws -> Usage {
-        let email =
-            account.email ?? AntigravityUsageStore.email(fromAccountID: account.accountID)
-        guard let email, let snapshot = store.snapshot(forEmail: email) else {
-            throw GeminiAuthError.missingCredentials
-        }
-        return parseAntigravityQuota(snapshot)
+        _ account: Account, store: AntigravityUsageStore = .shared,
+        coordinator: AntigravityUsageCoordinator = .shared, acceptedSample: Usage? = nil
+    ) async throws -> Usage {
+        try await coordinator.fetch(for: account, store: store, acceptedSample: acceptedSample)
     }
 
-    /// Parse Antigravity CLI `statusLine` quota buckets into 5-hour and 7-day Gemini windows.
-    ///
-    /// Prefers Gemini-labeled buckets when present and excludes Claude/GPT buckets. When
-    /// multiple Gemini buckets map to the same window, selects the lowest `remainingFraction`
-    /// (breaking ties by earliest reset time) so quota exhaustion is never hidden.
+    /// Decode supported statusLine model pools without inferred windows or cross-pool aggregation.
+    /// Empty/invalid quota has no successful timestamp; legacy timestamps remain visibly untrusted.
     static func parseAntigravityQuota(_ snapshot: AntigravityUsageSnapshot) -> Usage {
-        struct Candidate {
-            let remaining: Double
-            let resetsAt: Date?
-        }
-
-        func pickMoreConstrained(_ existing: Candidate?, _ incoming: Candidate) -> Candidate {
-            guard let existing else { return incoming }
-            if incoming.remaining < existing.remaining { return incoming }
-            if incoming.remaining > existing.remaining { return existing }
-            switch (existing.resetsAt, incoming.resetsAt) {
-            case (.some(let a), .some(let b)): return b < a ? incoming : existing
-            case (.none, .some): return incoming
-            default: return existing
-            }
-        }
-
-        let entries = snapshot.quota.filter { _, bucket in
-            bucket.disabled != true
-        }
-        let hasGeminiNamedBucket = entries.keys.contains { $0.lowercased().contains("gemini") }
-        let eligibleEntries = entries.filter { key, _ in
-            let lowered = key.lowercased()
-            if hasGeminiNamedBucket {
-                return lowered.contains("gemini")
-            }
-            return !lowered.contains("claude")
-                && !lowered.contains("anthropic")
-                && !lowered.contains("gpt")
-                && !lowered.contains("openai")
-        }
-
-        var fiveHourCandidate: Candidate?
-        var sevenDayCandidate: Candidate?
-        var fallbackCandidate: Candidate?
-
-        for (rawKey, bucket) in eligibleEntries {
-            guard let rawRemaining = bucket.remainingFraction, rawRemaining.isFinite else {
-                continue
-            }
-            let remaining = min(1.0, max(0.0, rawRemaining))
-            let resetsAt: Date?
-            if let iso = bucket.resetTime, let parsed = ISO8601DateFormatter.parse(iso) {
-                resetsAt = parsed
-            } else if let seconds = bucket.resetInSeconds, seconds.isFinite, seconds > 0 {
-                resetsAt = snapshot.recordedAt.addingTimeInterval(seconds)
-            } else {
-                resetsAt = nil
-            }
-            let candidate = Candidate(remaining: remaining, resetsAt: resetsAt)
-            let key = rawKey.lowercased()
-            let inferredDuration =
-                bucket.resetInSeconds
-                ?? resetsAt.map { $0.timeIntervalSince(snapshot.recordedAt) }
-
-            let isWeeklyByName =
-                key.contains("week") || key.contains("7d") || key.contains("seven")
-            let isShortByName =
-                key.contains("5h") || key.contains("five") || key.contains("session")
-                || key.contains("hour") || key.contains("daily") || key.contains("24h")
-
-            if isWeeklyByName {
-                sevenDayCandidate = pickMoreConstrained(sevenDayCandidate, candidate)
-            } else if isShortByName {
-                fiveHourCandidate = pickMoreConstrained(fiveHourCandidate, candidate)
-            } else if let duration = inferredDuration, duration > 86_400 {
-                sevenDayCandidate = pickMoreConstrained(sevenDayCandidate, candidate)
-            } else if let duration = inferredDuration, duration > 0 {
-                fiveHourCandidate = pickMoreConstrained(fiveHourCandidate, candidate)
-            } else {
-                fallbackCandidate = pickMoreConstrained(fallbackCandidate, candidate)
-            }
-        }
-
-        if fiveHourCandidate == nil && sevenDayCandidate == nil {
-            fiveHourCandidate = fallbackCandidate
-        }
-
-        func window(from candidate: Candidate?) -> UsageWindow {
-            guard let candidate else { return .unknown }
-            return UsageWindow(
-                usedFraction: 1.0 - candidate.remaining,
-                resetsAt: candidate.resetsAt
-            )
-        }
-
-        let plan = PlanTier.parse(snapshot.planTier)
-        return Usage(
-            fiveHour: window(from: fiveHourCandidate),
-            sevenDay: window(from: sevenDayCandidate),
-            resetsAvailable: nil,
-            fetchedAt: snapshot.recordedAt,
-            discoveredPlan: plan == .unknown ? nil : plan
-        )
+        AntigravityUsageParser.parseSnapshot(snapshot)
     }
 
     // MARK: Helpers

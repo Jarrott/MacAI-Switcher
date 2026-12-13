@@ -7,7 +7,8 @@ struct MenuContentView: View {
     @Bindable var accounts: AccountsManager
     var loc: LocalizationManager
     var onQuit: () -> Void
-    /// When true, use a solid dark fill instead of the live blur (offscreen render).
+    /// Preview mode suppresses live synchronization and gives auxiliary popovers a solid fill.
+    /// Native material follows appearance/accessibility; hidden preview hosts use its safe fallback.
     var solidBackground: Bool = false
 
     private nonisolated static let reorderCoordinateSpace = "menu-accounts-space"
@@ -34,129 +35,81 @@ struct MenuContentView: View {
     @State private var dragStartAccountFrames: [UUID: CGRect] = [:]
 
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.colorScheme) private var scheme
+    private var contentWidth: CGFloat {
+        browser.layout.contentWidth(availableWidth: maximumSize.width)
+    }
+    private var usesGrid: Bool { browser.layout.usesGrid(availableWidth: maximumSize.width) }
+
+    private enum FooterAction: Hashable { case add, settings, refresh }
+    @FocusState private var focusedAction: FooterAction?
+    @State private var browser = MenuAccountBrowserState()
+    @State private var documentHeight: CGFloat = 1
+    @State private var headerHeight: CGFloat = 90
+    @State private var footerHeight: CGFloat = 48
+    @State private var gutter: CGFloat = 0
+    @State private var cliFrame: CGRect = .zero
+    @Environment(\.menuPanelMaximumSize) private var maximumSize
+    @Environment(\.menuPanelScrollerStyle) private var scrollerStyle
+    var onDismiss: () -> Void = { MenuBarPanelController.shared.close() }
+
+    /// Build one presentation with transient browsing state. Supplying state supports isolated
+    /// native-host regression tests; neither construction nor browsing issues provider commands.
+    init(
+        accounts: AccountsManager, loc: LocalizationManager, onQuit: @escaping () -> Void,
+        solidBackground: Bool = false, browser: MenuAccountBrowserState = MenuAccountBrowserState(),
+        onDismiss: @escaping () -> Void = { MenuBarPanelController.shared.close() }
+    ) {
+        self.accounts = accounts
+        self.loc = loc
+        self.onQuit = onQuit
+        self.solidBackground = solidBackground
+        self.onDismiss = onDismiss
+        _browser = State(initialValue: browser)
+    }
 
     var body: some View {
-        let providers = accounts.visibleProviders
-        VStack(alignment: .leading, spacing: 0) {
-
-            // Persisted accumulated runtime and optional trial status.
-            VStack(alignment: .leading, spacing: 3) {
-                if let trial = accounts.trialRemaining {
-                    Text(
-                        String(
-                            format: loc.string("trial.remaining"),
-                            Self.trialText(trial, loc: loc))
-                    )
+        let width = min(contentWidth + gutter, maximumSize.width)
+        let height = max(
+            1, min(documentHeight, min(640, maximumSize.height) - headerHeight - footerHeight - 2))
+        VStack(spacing: 0) {
+            navigation(width: width)
+            Rectangle().fill(Color.primary.opacity(0.10)).frame(height: 1)
+            documentViewport(height: height)
+            Rectangle().fill(Color.primary.opacity(0.10)).frame(height: 1)
+            footer
+                .frame(width: max(1, width - gutter), alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .onGeometryChange(for: CGFloat.self) {
+                    $0.size.height
+                } action: {
+                    footerHeight = $0
                 }
-
-                TimelineView(.periodic(from: .now, by: 60)) { _ in
-                    Text(
-                        String(
-                            format: loc.string("runtime.elapsed"),
-                            Self.runtimeText(AppRuntime.elapsed, loc: loc)
-                        )
-                    )
-                }
-            }
-            .font(.system(size: 13.25, weight: .regular))
-            .foregroundStyle(.white.opacity(0.52))
-            .padding(.horizontal, 16)
-            .padding(.top, 10)
-            .padding(.bottom, 3)
-            divider
-
-            // Account cards, grouped into draggable provider sections.
-            if accounts.accounts.isEmpty {
-                Text(loc.string("menu.no_accounts"))
-                    .font(.system(size: 13))
-                    .foregroundStyle(.white.opacity(0.58))
-                    .frame(maxWidth: .infinity)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 24)
-            } else {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(Array(providers.enumerated()), id: \.element.id) {
-                        providerIndex, provider in
-                        providerSection(
-                            provider: provider,
-                            providerIndex: providerIndex,
-                            providers: providers
-                        )
-                    }
-                }
-                .coordinateSpace(name: Self.reorderCoordinateSpace)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-            }
-
-            divider
-
-            // Action menu
-            VStack(alignment: .leading, spacing: 0) {
-                MenuActionRow(
-                    title: loc.string("menu.add_account"),
-                    shortcut: "⌘ N",
-                    shortcutKey: "n",
-                    action: { presentWindow(id: AppWindowID.addAccount) })
-                MenuActionRow(
-                    title: loc.string("menu.account_settings"),
-                    showsChevron: true,
-                    keepsHighlight: showAccountSwitcher
-                        && (settingsRowHovering || accountSwitcherHovering),
-                    onHoverChanged: updateSettingsRowHover,
-                    action: openAccountSettings
-                )
-                .popover(
-                    isPresented: $showAccountSwitcher,
-                    attachmentAnchor: .rect(.bounds),
-                    arrowEdge: .trailing
-                ) {
-                    AccountSwitcherPopover(
-                        accounts: accounts,
-                        loc: loc,
-                        solidBackground: solidBackground,
-                        onSelect: selectAccountFromSwitcher,
-                        onOpenSettings: openAccountSettings
-                    )
-                    .onHover(perform: updateAccountSwitcherHover)
-                }
-                MenuActionRow(
-                    title: loc.string("menu.launch_at_login"),
-                    shortcut: "⌘ L",
-                    shortcutKey: "l"
-                ) {
-                    launchAtLogin = LaunchAtLogin.setEnabled(!launchAtLogin)
-                }
-
-                MenuActionRow(
-                    title: accounts.isRefreshing
-                        ? loc.string("menu.refreshing")
-                        : loc.string("menu.refresh"),
-                    shortcut: "⌘ R",
-                    shortcutKey: "r",
-                    isLoading: accounts.isRefreshing,
-                    isEnabled: !accounts.isRefreshing
-                ) {
-                    Task { await accounts.refreshAll(retryingRejectedLogins: true) }
-                }
-                MenuActionRow(
-                    title: loc.string("menu.quit"),
-                    shortcut: "⌘ Q",
-                    shortcutKey: "q",
-                    action: onQuit)
-            }
-            .padding(.horizontal, 4)
-            .padding(.vertical, 3)
         }
-        .padding(.bottom, 4)
-        .frame(width: MenuBarPanelController.panelWidth)
+        .frame(width: width)
         .menuGlassPanel(
-            solidBackground: solidBackground,
-            cornerRadius: 14,
-            castsShadow: !solidBackground
+            solidBackground: solidBackground, cornerRadius: 18, castsShadow: !solidBackground
         )
-        .onChange(of: showAccountSwitcher) { _, isPresented in
-            if !isPresented { resetAccountSwitcherHoverState() }
+        .onChange(of: browser.layout) { _, _ in resetDragState() }
+        .onChange(of: browser.query) { _, _ in projectionChanged() }
+        .onChange(of: browser.provider) { _, _ in projectionChanged() }
+        .onChange(of: accounts.accounts.map(\.id)) { _, _ in
+            resetDragState()
+            browser.reconcile(
+                accounts: accounts.accounts, activeAccountIDs: accounts.activeAccountIDs)
+        }
+        .onChange(of: browser.filtered(accounts.accounts).map(\.id)) { _, _ in
+            browser.reconcile(
+                accounts: accounts.accounts, activeAccountIDs: accounts.activeAccountIDs)
+        }
+        .onChange(of: accounts.activeAccountIDs) { _, activeIDs in
+            browser.reconcile(accounts: accounts.accounts, activeAccountIDs: activeIDs)
+        }
+        .onExitCommand {
+            if browser.query.isEmpty { onDismiss() } else { browser.query = "" }
+        }
+        .onChange(of: showAccountSwitcher) { _, shown in
+            if !shown { resetAccountSwitcherHoverState() }
         }
         .onReceive(
             NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)
@@ -172,13 +125,199 @@ struct MenuContentView: View {
         }
         .onAppear {
             if !solidBackground {
+                browser.resetPresentation()
                 _ = accounts.syncAntigravityAccounts()
             }
+            browser.reconcile(
+                accounts: accounts.accounts, activeAccountIDs: accounts.activeAccountIDs)
         }
         .onDisappear {
             dismissAccountSwitcher()
             resetDragState()
         }
+    }
+
+    /// Keep fixed navigation aligned with document content, excluding the measured native gutter.
+    private func navigation(width: CGFloat) -> some View {
+        MenuNavigationView(
+            browser: browser, accounts: accounts, loc: loc,
+            launchAtLogin: launchAtLogin,
+            onLaunchAtLogin: { launchAtLogin = LaunchAtLogin.setEnabled(!launchAtLogin) },
+            onQuit: onQuit, onDismiss: onDismiss
+        )
+        .environment(\.menuPanelContentWidth, max(1, width - gutter))
+        .frame(width: max(1, width - gutter), alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) {
+            $0.size.height
+        } action: {
+            headerHeight = $0
+        }
+    }
+
+    /// Bridge the single scroll document with explicit appearance; AppKit supplies system accessibility preferences.
+    private func documentViewport(height: CGFloat) -> some View {
+        MenuDocumentViewport(
+            content: AnyView(
+                accountDocument
+                    .environment(\.colorScheme, scheme)
+                    .environment(\.menuPanelContentWidth, contentWidth)),
+            contentWidth: contentWidth,
+            style: scrollerStyle, request: browser.scrollRequest, targets: scrollTargets,
+            onSizeChange: documentSizeDidChange
+        )
+        .frame(height: height)
+        .accessibilityIdentifier("menu.accountViewport")
+    }
+
+    /// Consume native document/gutter measurements without issuing account commands or resizing the screen.
+    private func documentSizeDidChange(_ size: CGSize) {
+        documentHeight = size.height
+        let requestedWidth: CGFloat = contentWidth
+        gutter = Swift.max(CGFloat.zero, size.width - requestedWidth)
+    }
+
+    /// Fixed common actions retain their original commands; the separate hover switcher remains bounded.
+    private var footer: some View {
+        HStack(spacing: 12) {
+            Button {
+                presentWindow(id: AppWindowID.addAccount)
+            } label: {
+                Label(
+                    loc.string(contentWidth < 340 ? "menu.add_short" : "menu.add_account"),
+                    systemImage: "plus")
+            }
+            .frame(minHeight: 28).contentShape(Rectangle())
+            .keyboardShortcut("n")
+            .accessibilityLabel(loc.string("menu.add_account"))
+            .accessibilityIdentifier("menu.addAccount")
+            .focused($focusedAction, equals: .add)
+            .background(MenuRowBackground(isHighlighted: focusedAction == .add))
+            Button(action: openAccountSettings) {
+                Label(loc.string("menu.settings_short"), systemImage: "gearshape")
+            }
+            .frame(minHeight: 28).contentShape(Rectangle())
+            .accessibilityLabel(loc.string("menu.account_settings"))
+            .help(loc.string("menu.account_settings"))
+            .accessibilityIdentifier("menu.settings")
+            .focused($focusedAction, equals: .settings)
+            .background(MenuRowBackground(isHighlighted: focusedAction == .settings))
+            .onHover(perform: updateSettingsRowHover)
+            .popover(
+                isPresented: $showAccountSwitcher, attachmentAnchor: .rect(.bounds),
+                arrowEdge: .trailing
+            ) {
+                AccountSwitcherPopover(
+                    accounts: accounts, loc: loc, solidBackground: solidBackground,
+                    onSelect: selectAccountFromSwitcher, onOpenSettings: openAccountSettings
+                )
+                .onHover(perform: updateAccountSwitcherHover)
+            }
+            Spacer(minLength: 4)
+            Button {
+                Task { await accounts.refreshAll(retryingRejectedLogins: true) }
+            } label: {
+                if accounts.isRefreshing {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Label(loc.string("menu.refresh_short"), systemImage: "arrow.clockwise")
+                }
+            }
+            .frame(width: 84, height: 28)
+            .keyboardShortcut("r").disabled(accounts.isRefreshing)
+            .accessibilityIdentifier("menu.refresh")
+            .focused($focusedAction, equals: .refresh)
+            .background(MenuRowBackground(isHighlighted: focusedAction == .refresh))
+            .accessibilityLabel(
+                loc.string(accounts.isRefreshing ? "menu.refreshing" : "menu.refresh"))
+        }
+        .font(.system(size: 13.25)).controlSize(.small)
+        .buttonStyle(.plain)
+        .foregroundStyle(.primary)
+        .frame(minHeight: 28)
+        .padding(.horizontal, 16).padding(.vertical, 8)
+        .accessibilityIdentifier("menu.fixedActions")
+    }
+
+    /// Only this document scrolls. All/Google own the independent CLI; explicit navigation reveals it.
+    private var accountDocument: some View {
+        let filtered = browser.filtered(accounts.orderedAccounts)
+        let providers = accounts.visibleProviders.filter { provider in
+            filtered.contains { $0.provider == provider }
+        }
+        return VStack(alignment: .leading, spacing: 8) {
+            if filtered.isEmpty {
+                VStack(spacing: 10) {
+                    Text(
+                        loc.string(
+                            accounts.accounts.isEmpty ? "menu.no_accounts" : "menu.no_matches"))
+                    if browser.hasSearch || browser.provider != nil {
+                        Button(loc.string("menu.clear_filters")) {
+                            browser.query = ""
+                            browser.provider = nil
+                        }
+                    }
+                }
+                .font(.system(size: 13.25)).frame(maxWidth: .infinity).padding(.vertical, 24)
+            }
+            if usesGrid {
+                if let id = browser.expandedAccountID,
+                    let account = filtered.first(where: { $0.id == id })
+                {
+                    Button {
+                        browser.toggleDetails(id)
+                    } label: {
+                        Label(loc.string("menu.back_accounts"), systemImage: "chevron.left")
+                    }.buttonStyle(.borderless).accessibilityIdentifier("menu.backAccounts")
+                    accountCardRow(account: account, index: 0, providerAccounts: [account])
+                } else {
+                    HStack {
+                        Text(loc.string("menu.remaining"))
+                        Spacer()
+                        Button(loc.string("menu.reorder_short")) { browser.selectLayout(.single) }
+                            .buttonStyle(.borderless).disabled(browser.hasSearch)
+                    }.font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    ForEach(Array(stride(from: 0, to: filtered.count, by: 2)), id: \.self) {
+                        start in
+                        HStack(alignment: .top, spacing: 10) {
+                            accountCardRow(
+                                account: filtered[start], index: start, providerAccounts: filtered)
+                            if start + 1 < filtered.count {
+                                accountCardRow(
+                                    account: filtered[start + 1], index: start + 1,
+                                    providerAccounts: filtered)
+                            } else if filtered.count > 1 {
+                                Color.clear.frame(maxWidth: .infinity)
+                            }
+                        }.fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            } else {
+                ForEach(Array(providers.enumerated()), id: \.element.id) { index, provider in
+                    providerSection(provider: provider, providerIndex: index, providers: providers)
+                }
+            }
+            if browser.showsCLI && accounts.currentAntigravityUsage.isVisible {
+                currentCLISection
+            }
+        }
+        .coordinateSpace(name: Self.reorderCoordinateSpace)
+        .padding(.horizontal, 16).padding(.vertical, 10)
+    }
+
+    private var scrollTargets: [MenuAccountBrowserState.Target: CGRect] {
+        var result = Dictionary(
+            uniqueKeysWithValues: accountFrames.map {
+                (MenuAccountBrowserState.Target.account($0.key), $0.value)
+            })
+        if cliFrame != .zero { result[.currentCLI] = cliFrame }
+        return result
+    }
+
+    /// Cancel drag snapshots before changing the displayed projection; canonical order stays untouched.
+    private func projectionChanged() {
+        resetDragState()
+        browser.projectionChanged(accounts: accounts.accounts)
     }
 
     @ViewBuilder
@@ -187,7 +326,7 @@ struct MenuContentView: View {
         providerIndex: Int,
         providers: [Provider]
     ) -> some View {
-        let providerAccounts = accounts.accounts(for: provider)
+        let providerAccounts = browser.filtered(accounts.accounts(for: provider))
         let isDraggingThisSection = draggingProvider == provider
         let showTopIndicator = draggingProvider != nil && providerDropIndex == providerIndex
         let showBottomIndicator =
@@ -197,7 +336,8 @@ struct MenuContentView: View {
 
         ProviderSectionView(
             provider: provider,
-            canReorder: providers.count > 1,
+            accountCount: providerAccounts.count,
+            canReorder: providers.count > 1 && !browser.hasSearch && browser.provider == nil,
             isDragging: isDraggingThisSection,
             dragCoordinateSpace: Self.reorderCoordinateSpace,
             onDragChanged: { value in
@@ -238,6 +378,18 @@ struct MenuContentView: View {
         }
     }
 
+    /// Read-only Google subsection follows saved accounts and has no selection or drag gesture.
+    /// Provider/account ordering and account-count persistence remain entirely unchanged.
+    private var currentCLISection: some View {
+        CurrentAntigravityUsageView(state: accounts.currentAntigravityUsage, locale: loc.locale)
+
+            .onGeometryChange(for: CGRect.self) {
+                $0.frame(in: .named(Self.reorderCoordinateSpace))
+            } action: {
+                cliFrame = $0
+            }
+    }
+
     @ViewBuilder
     private func accountCardRow(
         account: Account,
@@ -253,33 +405,41 @@ struct MenuContentView: View {
             && accountDropIndex == providerAccounts.count
 
         VStack(spacing: 0) {
-            AccountCardView(
-                account: account,
-                isActive: accounts.isActive(account),
-                isRefreshing: accounts.isRefreshing && account.usage.fetchedAt == nil,
-                isResetting: accounts.isResetting(account),
-                errorMessage: accounts.refreshError(for: account),
+            CompactAccountRow(
+                account: account, isActive: accounts.isActive(account),
+                isExpanded: browser.expandedAccountID == account.id,
+                isRefreshing: accounts.isRefreshing,
+                isSwitching: browser.pending[account.provider] != nil,
+                refreshError: accounts.refreshError(for: account),
+                switchError: browser.switchErrors[account.id],
                 locale: loc.locale,
-                canReorder: providerAccounts.count > 1,
-                isDragging: isDraggingThisAccount,
+                canReorder: !usesGrid && providerAccounts.count > 1 && !browser.hasSearch,
                 dragCoordinateSpace: Self.reorderCoordinateSpace,
                 onDragChanged: { value in
                     handleAccountDragChanged(
-                        account: account,
-                        value: value,
-                        providerAccounts: providerAccounts
-                    )
+                        account: account, value: value, providerAccounts: providerAccounts)
                 },
                 onDragEnded: handleAccountDragEnded,
-                onSelect: { Task { await accounts.activate(account) } },
-                onConsumeReset: { creditID in
-                    try await accounts.consumeResetCredit(
-                        for: account,
-                        creditID: creditID
-                    )
-                }
-            )
-            .padding(.horizontal, 6)
+                onBrowse: { browser.toggleDetails(account.id) },
+                onSwitch: {
+                    Task { await browser.switchAccount(id: account.id, manager: accounts) }
+                }, grid: usesGrid
+            ) {
+                AccountCardView(
+                    account: account, isActive: accounts.isActive(account),
+                    isRefreshing: accounts.isRefreshing, isResetting: accounts.isResetting(account),
+                    errorMessage: accounts.refreshError(for: account), locale: loc.locale,
+                    showsTitle: false,
+                    onSelect: {},
+                    onConsumeReset: { creditID in
+                        guard let latest = accounts.accounts.first(where: { $0.id == account.id })
+                        else {
+                            throw UsageService.FetchError.noCredentials
+                        }
+                        return try await accounts.consumeResetCredit(
+                            for: latest, creditID: creditID)
+                    })
+            }
             .onGeometryChange(for: CGRect.self) { proxy in
                 proxy.frame(in: .named(Self.reorderCoordinateSpace))
             } action: { frame in
@@ -304,13 +464,6 @@ struct MenuContentView: View {
                 }
             }
 
-            if index < providerAccounts.count - 1 {
-                Rectangle()
-                    .fill(Color.white.opacity(0.10))
-                    .frame(height: 0.75)
-                    .padding(.leading, 39)
-                    .padding(.trailing, 9)
-            }
         }
     }
 
@@ -319,7 +472,9 @@ struct MenuContentView: View {
         value: DragGesture.Value,
         providers: [Provider]
     ) {
-        guard draggingAccountID == nil, providers.count > 1 else { return }
+        guard draggingAccountID == nil, providers.count > 1, !browser.hasSearch,
+            browser.provider == nil
+        else { return }
         if draggingProvider == nil {
             draggingProvider = provider
             dragStartProviderFrames = providerFrames
@@ -356,7 +511,9 @@ struct MenuContentView: View {
         value: DragGesture.Value,
         providerAccounts: [Account]
     ) {
-        guard draggingProvider == nil, providerAccounts.count > 1 else { return }
+        guard draggingProvider == nil, providerAccounts.count > 1, !browser.hasSearch else {
+            return
+        }
         if draggingAccountID == nil {
             draggingAccountID = account.id
             draggingAccountProvider = account.provider
@@ -460,7 +617,7 @@ struct MenuContentView: View {
     /// Activate a submenu account and close the hover surface.
     private func selectAccountFromSwitcher(_ account: Account) {
         if !accounts.isActive(account) {
-            Task { await accounts.activate(account) }
+            Task { await browser.switchAccount(id: account.id, manager: accounts) }
         }
         dismissAccountSwitcher()
     }

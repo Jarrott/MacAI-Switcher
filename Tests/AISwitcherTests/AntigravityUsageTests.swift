@@ -49,13 +49,13 @@ final class AntigravityUsageTests: XCTestCase {
         func cleanUp() { try? FileManager.default.removeItem(at: directory) }
     }
 
-    func testParseAntigravityQuotaPrefersGeminiBucketsAndPicksMostConstrained() throws {
+    func testParseAntigravityQuotaBindsExactPoolsWithoutAggregating() throws {
         let recordedAt = try XCTUnwrap(ISO8601DateFormatter.parse("2026-11-22T08:00:00Z"))
         let snapshot = AntigravityUsageSnapshot(
             email: "dev@example.com",
             planTier: "Pro",
             quota: [
-                "gemini-pro-5h": .init(
+                "gemini-5h": .init(
                     remainingFraction: 0.42,
                     resetTime: "2026-11-22T12:00:00Z"
                 ),
@@ -90,6 +90,50 @@ final class AntigravityUsageTests: XCTestCase {
         XCTAssertEqual(
             usage.sevenDay.resetsAt, ISO8601DateFormatter.parse("2026-11-29T08:00:00Z"))
         XCTAssertEqual(usage.discoveredPlan, .pro)
+    }
+
+    /// Replays empty/invalid real statusLine events through the installed recorder, not a mock.
+    func testEmptyQuotaPreservesLastSuccessfulTimestampAndValues() throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        try fixture.store.installRecorder()
+        let old = AntigravityUsageFile(
+            activeEmail: "alice@example.com",
+            accounts: [
+                "alice@example.com": AntigravityUsageSnapshot(
+                    email: "alice@example.com", planTier: "Pro",
+                    quota: ["gemini-5h": .init(remainingFraction: 0.7)],
+                    recordedAt: Date(timeIntervalSince1970: 1_700_000_000))
+            ])
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .secondsSince1970
+        try encoder.encode(old).write(to: fixture.store.usageFileURL)
+        for quota in [
+            "{}", "null", #"{"unknown":{"remaining_fraction":0.5}}"#,
+            #"{"gemini-5h":{"remaining_fraction":true}}"#,
+            #"{"gemini-5h":{"remaining_fraction":2}}"#,
+            #"{"gemini-5h":{"remaining_fraction":0.2,"reset_time":"2027-01-01"}}"#,
+            #"{"gemini-5h":{"remaining_fraction":0.2,"disabled":"false"}}"#,
+            #"{"gemini-5h":{"remaining_fraction":0.2,"reset_in_seconds":-1}}"#,
+            #"{"gemini-5h":{"reset_time":"2027-01-01T00:00:00Z"}}"#,
+        ] {
+            _ = try fixture.runHook(with: #"{"email":"alice@example.com","quota":\#(quota)}"#)
+            let saved = try XCTUnwrap(fixture.store.snapshot(forEmail: "alice@example.com"))
+            XCTAssertEqual(saved.recordedAt, old.accounts["alice@example.com"]?.recordedAt)
+            XCTAssertEqual(saved.quota, old.accounts["alice@example.com"]?.quota)
+        }
+    }
+
+    func testUnknownBucketCannotInventWindowOrSuccessfulSample() {
+        let usage = UsageService.parseAntigravityQuota(
+            AntigravityUsageSnapshot(
+                email: "alice@example.com",
+                quota: [
+                    "unknown": .init(remainingFraction: 0.3, resetInSeconds: 100)
+                ], recordedAt: Date()))
+        XCTAssertNil(usage.fiveHour.usedFraction)
+        XCTAssertNil(usage.sevenDay.usedFraction)
+        XCTAssertNil(usage.fetchedAt)
     }
 
     func testParseAntigravityQuotaKeepsMissingWindowsUnknownAndSupportsResetInSeconds() throws {
@@ -203,7 +247,8 @@ final class AntigravityUsageTests: XCTestCase {
                 #"{"email":"bob@example.com","plan_tier":"Ultra","quota":{"gemini-5h":{"remaining_fraction":0.4},"gemini-weekly":{"remaining_fraction":0.9}}}"#
         )
 
-        let manager = AccountsManager(
+        let manager = isolatedAccountsManager(
+            at: fixture.directory,
             ephemeral: true,
             antigravityStore: fixture.store,
             fetchUsage: { _ in .empty }

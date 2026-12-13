@@ -30,7 +30,10 @@ final class LocalizationManager {
 
     var language: AppLanguage {
         didSet {
-            UserDefaults.standard.set(language.rawValue, forKey: key)
+            // Offscreen verification must not change the running app's language preference.
+            if ProcessInfo.processInfo.environment["AISWITCHER_RENDER"] == nil {
+                UserDefaults.standard.set(language.rawValue, forKey: key)
+            }
             rebuildBundle()
         }
     }
@@ -38,7 +41,9 @@ final class LocalizationManager {
     private var bundle: Bundle = .main
 
     init() {
-        let saved = UserDefaults.standard.string(forKey: key)
+        let saved =
+            ProcessInfo.processInfo.environment["AISWITCHER_RENDER"] == nil
+            ? UserDefaults.standard.string(forKey: key) : nil
         language = AppLanguage(rawValue: saved ?? "") ?? .system
         rebuildBundle()
     }

@@ -8,51 +8,9 @@ struct UsageRow: View {
     let locale: Locale
 
     var body: some View {
-        HStack(spacing: 9) {
-            Text(label)
-                .font(.system(size: 13.25, weight: .regular))
-                .foregroundStyle(.white.opacity(0.94))
-                .lineLimit(1)
-                .minimumScaleFactor(0.78)
-                .frame(width: 42, alignment: .leading)
-
-            SegmentedUsageBar(
-                fraction: window.remainingFraction,
-                fillColor: window.remainingQuotaLevel.color
-            )
-            .frame(width: 108, height: 7)
-
-            Text(window.remainingPercentText)
-                .font(.system(size: 13.25, weight: .regular))
-                .foregroundStyle(window.remainingQuotaLevel.valueColor)
-                .frame(width: 40, alignment: .trailing)
-                .monospacedDigit()
-
-            Text(resetText)
-                .font(.system(size: 13.25, weight: .regular))
-                .foregroundStyle(.white.opacity(0.92))
-                .lineLimit(1)
-                .minimumScaleFactor(0.78)
-                .frame(width: 52, alignment: .trailing)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(label)
-        .accessibilityValue("\(window.remainingPercentText), \(resetText)")
+        MenuQuotaRow(label: label, window: window, locale: locale)
     }
 
-    /// Format dates in the reference menu's day-first style while retaining a
-    /// natural Chinese month/day representation.
-    private var resetText: String {
-        guard let date = window.resetsAt else { return "--" }
-        let formatter = DateFormatter()
-        formatter.locale = locale
-        if locale.language.languageCode?.identifier == "zh" {
-            formatter.setLocalizedDateFormatFromTemplate("Md")
-        } else {
-            formatter.dateFormat = "d MMM"
-        }
-        return formatter.string(from: date)
-    }
 }
 
 /// Compact block-based meter that keeps exact partial-segment progress.
@@ -64,25 +22,27 @@ struct UsageRow: View {
 /// Unknown and unfilled segments retain a neutral track. Partial leading and
 /// trailing blocks prevent small nonzero values from being visually rounded to
 /// either zero or a complete segment.
-private struct SegmentedUsageBar: View {
+struct SegmentedUsageBar: View {
     let fraction: Double?
     let fillColor: Color
 
-    private let segmentCount = 14
+    static let segmentCount = 14
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         HStack(spacing: 2) {
-            ForEach(0..<segmentCount, id: \.self) { index in
+            ForEach(0..<Self.segmentCount, id: \.self) { index in
                 GeometryReader { geometry in
                     ZStack(alignment: .leading) {
                         RoundedRectangle(cornerRadius: 2, style: .continuous)
-                            .fill(Color.white.opacity(0.20))
+                            .fill(Color.primary.opacity(scheme == .dark ? 0.22 : 0.14))
 
-                        if segmentFill(at: index) > 0 {
+                        if Self.segmentFill(fraction: fraction, at: index) > 0 {
                             RoundedRectangle(cornerRadius: 2, style: .continuous)
                                 .fill(fillColor)
                                 .frame(
-                                    width: geometry.size.width * segmentFill(at: index)
+                                    width: geometry.size.width
+                                        * Self.segmentFill(fraction: fraction, at: index)
                                 )
                         }
                     }
@@ -93,10 +53,12 @@ private struct SegmentedUsageBar: View {
 
     /// Return the exact 0...1 fill amount for one segment.
     ///
-    /// - Parameter index: Zero-based segment position from the leading edge.
+    /// - Parameters:
+    ///   - fraction: Normalized remaining capacity; nil/nonfinite values leave the track empty.
+    ///   - index: Zero-based segment position from the leading edge.
     /// - Returns: A clamped fraction for that segment. Unknown values return zero.
-    private func segmentFill(at index: Int) -> Double {
-        guard let fraction else { return 0 }
+    static func segmentFill(fraction: Double?, at index: Int) -> Double {
+        guard let fraction, fraction.isFinite, (0..<segmentCount).contains(index) else { return 0 }
         let scaledFraction = min(1, max(0, fraction)) * Double(segmentCount)
         return min(1, max(0, scaledFraction - Double(index)))
     }
@@ -104,7 +66,7 @@ private struct SegmentedUsageBar: View {
 
 extension RemainingQuotaLevel {
     /// Color used for filled progress segments at this quota level.
-    fileprivate var color: Color {
+    var color: Color {
         switch self {
         case .unavailable:
             return Color.white.opacity(0.36)

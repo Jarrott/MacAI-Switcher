@@ -24,12 +24,15 @@ struct AntigravityUsageSnapshot: Codable, Equatable, Sendable {
     var planTier: String?
     var quota: [String: AntigravityQuotaBucket]
     var recordedAt: Date
+    /// Version 2 only timestamps valid known quota; older recordings may have false freshness.
+    var recordingVersion: Int? = nil
 
     enum CodingKeys: String, CodingKey {
         case email
         case planTier = "plan_tier"
         case quota
         case recordedAt = "recorded_at"
+        case recordingVersion = "recording_version"
     }
 }
 
@@ -203,6 +206,29 @@ final class AntigravityUsageStore: Sendable {
         return try? decoder.decode(AntigravityUsageFile.self, from: data)
     }
 
+    /// Upgrade only an already installed AI Switcher recorder, preserving its chained command.
+    /// No settings/login changes; failures leave the old cache visibly marked as legacy.
+    /// Idempotent byte comparison avoids repeated writes during normal polling.
+    func upgradeInstalledRecorder() throws {
+        guard isRecorderInstalled() else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        guard let old = try? String(contentsOf: hookScriptURL, encoding: .utf8),
+            old.contains("# AI Switcher Antigravity (agy) usage recorder hook."),
+            let data = try? Data(contentsOf: settingsURL),
+            let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let statusLine = root["statusLine"] as? [String: Any]
+        else { return }
+        let updated = Self.makeHookScript(
+            usageFilePath: usageFileURL.path,
+            chainedCommand: statusLine["aiSwitcherPreviousCommand"] as? String)
+        if old != updated {
+            try SecureFileWriter.write(Data(updated.utf8), to: hookScriptURL)
+            try FileManager.default.setAttributes(
+                [.posixPermissions: 0o700], ofItemAtPath: hookScriptURL.path)
+        }
+    }
+
     /// Return the latest recorded snapshot for one Antigravity account email.
     func snapshot(forEmail email: String) -> AntigravityUsageSnapshot? {
         guard let file = loadFile() else { return nil }
@@ -254,6 +280,9 @@ final class AntigravityUsageStore: Sendable {
             # plan_tier, and quota metrics locally.
             import base64
             import json
+            import math
+            import datetime
+            import fcntl
             import os
             import subprocess
             import sys
@@ -265,85 +294,127 @@ final class AntigravityUsageStore: Sendable {
 
             raw = sys.stdin.read()
 
-            try:
-                payload = json.loads(raw) if raw.strip() else {}
-            except Exception:
-                payload = {}
-
-            email = payload.get("email") if isinstance(payload, dict) else None
-            if isinstance(email, str):
-                email = email.strip()
-            else:
-                email = ""
-
-            if email:
-                key = email.lower()
-                plan_tier = payload.get("plan_tier")
-                if not isinstance(plan_tier, str) or not plan_tier.strip():
-                    plan_tier = None
-                raw_quota = payload.get("quota")
-                sanitized_quota = {}
-                if isinstance(raw_quota, dict):
-                    for bucket_id, entry in raw_quota.items():
-                        if not isinstance(bucket_id, str) or not isinstance(entry, dict):
-                            continue
-                        cleaned = {}
-                        for field in ("remaining_fraction", "remaining_amount", "reset_in_seconds"):
-                            val = entry.get(field)
-                            if isinstance(val, (int, float)) and not isinstance(val, bool):
-                                cleaned[field] = float(val)
-                        rt = entry.get("reset_time")
-                        if isinstance(rt, str) and rt.strip():
-                            cleaned["reset_time"] = rt.strip()
-                        dis = entry.get("disabled")
-                        if isinstance(dis, bool):
-                            cleaned["disabled"] = dis
-                        if cleaned:
-                            sanitized_quota[bucket_id] = cleaned
-
+            def record():
                 try:
-                    with open(TARGET, "r", encoding="utf-8") as f:
-                        store = json.load(f)
-                    if not isinstance(store, dict):
-                        store = {}
+                    payload = json.loads(raw) if raw.strip() else {}
                 except Exception:
-                    store = {}
+                    payload = {}
 
-                accounts = store.get("accounts")
-                if not isinstance(accounts, dict):
-                    accounts = {}
+                email = payload.get("email") if isinstance(payload, dict) else None
+                if isinstance(email, str):
+                    email = email.strip()
+                else:
+                    email = ""
 
-                existing = accounts.get(key) if isinstance(accounts.get(key), dict) else {}
-                if not sanitized_quota and isinstance(existing.get("quota"), dict):
-                    sanitized_quota = existing["quota"]
-                if plan_tier is None and isinstance(existing.get("plan_tier"), str):
-                    plan_tier = existing["plan_tier"]
+                if email:
+                    key = email.lower()
+                    plan_tier = payload.get("plan_tier")
+                    if not isinstance(plan_tier, str) or not plan_tier.strip():
+                        plan_tier = None
+                    raw_quota = payload.get("quota")
+                    sanitized_quota = {}
+                    invalid_quota = False
+                    if isinstance(raw_quota, dict):
+                        for bucket_id, entry in raw_quota.items():
+                            if bucket_id not in ("gemini-5h", "gemini-weekly", "3p-5h", "3p-weekly"):
+                                continue
+                            if not isinstance(entry, dict):
+                                invalid_quota = True
+                                continue
+                            if entry.get("disabled") is True:
+                                continue
+                            fraction = entry.get("remaining_fraction")
+                            if (isinstance(fraction, bool) or not isinstance(fraction, (int, float))
+                                    or not math.isfinite(fraction) or not 0 <= fraction <= 1):
+                                invalid_quota = True
+                                continue
+                            cleaned = {}
+                            for field in ("remaining_fraction", "remaining_amount", "reset_in_seconds"):
+                                val = entry.get(field)
+                                if isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val):
+                                    cleaned[field] = float(val)
+                            rt = entry.get("reset_time")
+                            if isinstance(rt, str) and rt.strip():
+                                try:
+                                    parsed_time = datetime.datetime.fromisoformat(rt.strip().replace("Z", "+00:00"))
+                                    if "T" not in rt or parsed_time.tzinfo is None:
+                                        raise ValueError("Invalid reset timestamp")
+                                    cleaned["reset_time"] = rt.strip()
+                                except ValueError:
+                                    invalid_quota = True
+                            elif rt is not None:
+                                invalid_quota = True
+                            seconds = entry.get("reset_in_seconds")
+                            if seconds is not None and (isinstance(seconds, bool)
+                                    or not isinstance(seconds, (int, float))
+                                    or not math.isfinite(seconds) or not 0 <= seconds <= 604800):
+                                invalid_quota = True
+                            dis = entry.get("disabled")
+                            if isinstance(dis, bool):
+                                cleaned["disabled"] = dis
+                            elif dis is not None:
+                                invalid_quota = True
+                            if cleaned:
+                                sanitized_quota[bucket_id] = cleaned
 
-                accounts[key] = {
-                    "email": email,
-                    "plan_tier": plan_tier,
-                    "quota": sanitized_quota,
-                    "recorded_at": time.time(),
-                }
-                store["active_email"] = email
-                store["accounts"] = accounts
-
-                try:
-                    parent = os.path.dirname(TARGET)
-                    os.makedirs(parent, mode=0o700, exist_ok=True)
-                    fd, tmp_path = tempfile.mkstemp(dir=parent, prefix=".agy-usage-")
+                    # Serialize cross-process read/modify/write operations from different agy sessions.
+                    os.makedirs(os.path.dirname(TARGET), mode=0o700, exist_ok=True)
+                    lock_fd = os.open(TARGET + ".lock", os.O_CREAT | os.O_RDWR, 0o600)
                     try:
-                        os.fchmod(fd, 0o600)
-                        with os.fdopen(fd, "w", encoding="utf-8") as f:
-                            json.dump(store, f, sort_keys=True)
-                        os.replace(tmp_path, TARGET)
-                    except Exception:
+                        fcntl.flock(lock_fd, fcntl.LOCK_EX)
                         try:
-                            os.unlink(tmp_path)
+                            with open(TARGET, "r", encoding="utf-8") as f:
+                                store = json.load(f)
+                            if not isinstance(store, dict):
+                                store = {}
+                        except Exception:
+                            store = {}
+
+                        accounts = store.get("accounts")
+                        if not isinstance(accounts, dict):
+                            accounts = {}
+
+                        existing = accounts.get(key) if isinstance(accounts.get(key), dict) else {}
+                        if plan_tier is None and isinstance(existing.get("plan_tier"), str):
+                            plan_tier = existing["plan_tier"]
+
+                        if sanitized_quota and not invalid_quota:
+                            accounts[key] = {
+                                "email": email,
+                                "plan_tier": plan_tier,
+                                "quota": sanitized_quota,
+                                "recorded_at": time.time(),
+                                "recording_version": 2,
+                            }
+                        store["active_email"] = email
+                        store["accounts"] = accounts
+
+                        try:
+                            parent = os.path.dirname(TARGET)
+                            os.makedirs(parent, mode=0o700, exist_ok=True)
+                            fd, tmp_path = tempfile.mkstemp(dir=parent, prefix=".agy-usage-")
+                            try:
+                                os.fchmod(fd, 0o600)
+                                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                                    json.dump(store, f, sort_keys=True)
+                                os.replace(tmp_path, TARGET)
+                            except Exception:
+                                try:
+                                    os.unlink(tmp_path)
+                                except Exception:
+                                    pass
                         except Exception:
                             pass
-                except Exception:
-                    pass
+
+                    finally:
+                        os.close(lock_fd)
+
+
+            # Recording is best-effort; it must never suppress the preserved command.
+            try:
+                record()
+            except Exception:
+                pass
 
             if CHAINED:
                 try:

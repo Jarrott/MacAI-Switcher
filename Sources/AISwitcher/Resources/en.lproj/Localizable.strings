@@ -42,6 +42,7 @@
 /* Menu actions */
 "menu.add_account" = "Add Account";
 "menu.account_settings" = "Account Settings";
+"menu.settings_short" = "Settings";
 "menu.launch_at_login" = "Launch at Login";
 "menu.restore_purchase" = "Restore Purchase";
 "menu.buy" = "Buy AI Switcher";
@@ -60,10 +61,10 @@
 "add_account.browser_no_credential" = "Sign-in finished, but no usable CLI credential was found.";
 "add_account.browser_cli_missing" = "The selected provider CLI is not installed or could not be found.";
 "add_account.browser_cli_missing.gemini" = "The gemini CLI is not installed. Run `npm install -g @google/gemini-cli` (or `brew install gemini-cli`), then try again.";
-"add_account.agy_instructions" = "Antigravity CLI (agy) is installed. Enable automatic usage recording below, then run a turn or `/usage` in agy to sync your Gemini quota and reset time.";
+"add_account.agy_instructions" = "Antigravity uses official quota commands. Enable the supported statusLine recorder to capture account-bound samples; agy usage output alone currently cannot prove account identity.";
 "add_account.agy_enable" = "Enable Antigravity (agy) Usage Recording";
 "add_account.agy_sync" = "Sync Antigravity (agy) Usage Now";
-"add_account.agy_enabled_waiting" = "Antigravity (agy) recording is enabled. Reopen agy (or run `/statusline` inside an open session) and send a prompt or run `/usage` to capture your Gemini quota.";
+"add_account.agy_enabled_waiting" = "Recording is enabled. Run /statusline in an existing agy session, then /usage without a model prompt. New matching-account samples can update saved quota.";
 "add_account.agy_install_failed" = "Could not configure the Antigravity (agy) statusLine recorder. Check permissions for ~/.gemini/antigravity-cli/settings.json.";
 "add_account.browser_launch_failed" = "The browser sign-in process could not be started.";
 "add_account.browser_runtime_missing" = "The provider CLI runtime could not be found. Check your Node installation.";
@@ -113,8 +114,17 @@
 "provider.claude" = "Claude";
 "provider.gemini" = "Gemini";
 "claude.auth.missing" = "Claude credential snapshot is unavailable. Import the current login.";
-"claude.auth.login_required" = "Claude login could not be renewed. Import the current login or sign in again.";
-"claude.auth.network" = "Claude authentication service could not be reached. Try refreshing later.";
+"claude.auth.login_required" = "Claude login needs replacement. Import the current login or sign in again.";
+"claude.auth.waiting_for_cli" = "Waiting for Claude Code to renew this shared login. Usage will update when new credentials are available.";
+"claude.auth.permission_denied" = "Claude denied usage access (403). Check this account’s subscription and permissions.";
+"claude.auth.rate_limited" = "Claude usage is rate-limited. Retrying after %@.";
+"card.usage.updated" = "Updated %@";
+"card.usage.cached" = "Cached %@ · awaiting update";
+"card.usage.pending" = "Usage awaiting update";
+"claude.usage.http" = "Claude usage request failed (HTTP %d). Try again later.";
+"claude.usage.unavailable" = "Claude has no quota data available. The last reading is retained.";
+"claude.usage.invalid_response" = "Claude returned unrecognized usage data. The last reading is retained.";
+"claude.auth.network" = "Claude could not be reached. Try refreshing later.";
 "claude.auth.refresh_http" = "Claude token refresh failed (HTTP %d). Try refreshing later.";
 "claude.auth.invalid_response" = "Claude returned an invalid token refresh response.";
 "claude.auth.persistence" = "Could not save Claude credentials. Check Keychain access and file permissions.";
@@ -146,3 +156,81 @@
 "reorder.section_help" = "Drag to reorder this provider section";
 "reorder.move_up" = "Move section up";
 "reorder.move_down" = "Move section down";
+
+// Official Google quota channels
+"google.product.agy" = "Antigravity";
+"google.product.gemini" = "Gemini CLI";
+"google.pool.gemini" = "Gemini model pool";
+"google.pool.third_party" = "Claude / GPT model pool";
+"google.official_usage" = "Official usage guide ↗";
+"google.gemini.manual" = "Check /stats model in your Gemini CLI session.";
+"google.used_remaining" = "Used %@ / Remaining %@";
+"google.source.cli" = "Source: agy usage";
+"google.source.statusline" = "Source: agy statusLine";
+"google.source.legacy" = "Legacy statusLine · timestamp unverified";
+"google.remaining_meter" = "Remaining quota";
+"google.reset_at" = "Resets: %@";
+"google.error.subscriptionUnavailable" = "Official channels do not currently provide automatic Gemini subscription usage here.";
+"google.error.cliMissing" = "Antigravity CLI missing; cached / awaiting update.";
+"google.error.cliOutdated" = "Requires agy 1.5.22 or later; cached / awaiting update.";
+"google.error.timedOut" = "Official quota query timed out; cached / awaiting update.";
+"google.error.commandFailed" = "Official query failed. Check access in agy; cached / awaiting update.";
+"google.error.invalidResponse" = "Invalid official quota response; cached / awaiting update.";
+"google.error.quotaUnavailable" = "No official quota data; cached / awaiting update.";
+"google.error.identityUnconfirmed" = "agy usage returned no account identity; saved-account quota cannot be updated.";
+"google.current.title" = "Antigravity · Current official CLI session";
+"google.current.unbound" = "Account unconfirmed · Not linked to saved accounts";
+"google.current.context" = "Observed at query time only. The CLI login may change between queries.";
+"google.current.sampled" = "Last successful sample: %@";
+"google.current.cached" = "Awaiting update · Last successful sample: %@";
+
+// Compact Google quota display; full metadata remains in accessible details.
+"google.current.compact_title" = "Antigravity · Current CLI";
+"google.current.compact_unbound" = "Account unconfirmed · Unbound";
+"google.details" = "Source & time details";
+"google.current.sample_short" = "agy usage · Sampled %@";
+"google.current.stale_short" = "agy usage · Cached %@ · Awaiting update";
+"google.saved.pending" = "Saved reading · Awaiting update";
+"google.saved.confirmed" = "Account-confirmed reading";
+"google.gemini.compact_unavailable" = "Check subscription usage in the official CLI";
+
+/* Multi-account menu navigation and explicit account actions. */
+"menu.account_count" = "%d accounts";
+"menu.expanded" = "Details expanded";
+"menu.collapsed" = "Details collapsed";
+"menu.switch" = "Switch";
+"menu.switch_named" = "Switch to %@";
+"menu.switch_failed" = "Account switch failed";
+"menu.agy_read_only" = "Read only · Switch in Antigravity CLI";
+"menu.usage_warning" = "Awaiting update · Open details";
+"menu.remaining" = "Remaining";
+"menu.locate_current" = "Locate current";
+"menu.locate_current_hint" = "Choose a provider; clears search and shows its current account without switching";
+"menu.find" = "Find Account";
+"menu.more" = "More";
+"menu.search" = "Search account name or email";
+"menu.clear_search" = "Clear search";
+"menu.scope" = "Account scope";
+"menu.all" = "All";
+"menu.result_count" = "%d of %d accounts";
+"menu.reorder_filtered" = "Clear search to reorder";
+"menu.show_all" = "Show all";
+"menu.cli_unbound" = "Current CLI · Unbound";
+"menu.refresh_short" = "Refresh";
+"menu.no_matches" = "No matching accounts in this scope";
+"menu.clear_filters" = "Clear search and show all";
+"menu.account_switcher" = "Switch account";
+
+"menu.navigate" = "Current account & CLI";
+"menu.sample_short" = "Updated %@";
+"menu.add_short" = "Add";
+
+// Native frosted menu navigation.
+"menu.selected" = "Selected";
+"menu.layout" = "Account layout";
+"menu.layout_single" = "Single column";
+"menu.layout_grid" = "Two columns";
+"menu.layout_narrow" = "Single column fits this screen";
+"menu.reorder_list" = "Reorder in single column";
+"menu.reorder_short" = "Order";
+"menu.back_accounts" = "Back to accounts";

@@ -100,68 +100,62 @@ final class ClaudeAuthenticationTests: XCTestCase {
         #"{"access_token":"new-access","refresh_token":"new-refresh","expires_in":28800}"#
     private let usageBody = #"{"five_hour":{"utilization":25},"seven_day":{"utilization":60}}"#
 
-    /// Expiry triggers the current endpoint, saves both rotated tokens and then queries usage.
-    func testExpiredTokenRefreshesAndPersistsToSnapshotAndLive() async throws {
+    /// Stored access expiry alone cannot prove logout or authorize rotating a shared refresh token.
+    func testExpiredAccessReadsUsageWithoutExchangingSharedTokens() async throws {
         let original = auth()
         let fixture = try Fixture(auth: original, liveAuth: original)
         defer { fixture.cleanUp() }
-        let server = Server([
-            .init(status: 200, body: tokenBody), .init(status: 200, body: usageBody),
-        ])
+        let server = Server([.init(status: 200, body: usageBody)])
         let usage = try await UsageService.fetchClaude(
             fixture.account, store: fixture.store, transport: server.send)
         XCTAssertEqual(usage.fiveHour.usedFraction, 0.25)
         let requests = await server.requests
-        XCTAssertEqual(requests.count, 2)
+        XCTAssertEqual(requests.count, 1)
         XCTAssertEqual(
-            requests.first?.url?.absoluteString, "https://platform.claude.com/v1/oauth/token")
-        let body =
-            try JSONSerialization.jsonObject(with: XCTUnwrap(requests.first?.httpBody))
-            as? [String: String]
-        XCTAssertEqual(body?["refresh_token"], "old-refresh")
-        XCTAssertEqual(body?["grant_type"], "refresh_token")
+            requests.first?.url?.absoluteString, "https://api.anthropic.com/api/oauth/usage")
+        XCTAssertEqual(requests.first?.httpMethod, "GET")
         XCTAssertEqual(
-            requests.last?.value(forHTTPHeaderField: "Authorization"), "Bearer new-access")
+            requests.last?.value(forHTTPHeaderField: "Authorization"), "Bearer old-access")
         let saved = try fixture.store.auth(for: fixture.account)
-        XCTAssertEqual(saved.oauth?.refreshToken, "new-refresh")
-        XCTAssertEqual(fixture.store.currentAuth()?.accessToken, "new-access")
-        XCTAssertGreaterThan(try XCTUnwrap(saved.accessTokenExpiry), Date())
+        XCTAssertEqual(saved.oauth?.refreshToken, "old-refresh")
+        XCTAssertEqual(fixture.store.currentAuth()?.accessToken, "old-access")
+        XCTAssertEqual(saved.accessTokenExpiry, original.accessTokenExpiry)
         let permissions =
             try FileManager.default.attributesOfItem(atPath: fixture.live.path)[.posixPermissions]
             as? Int
         XCTAssertEqual(permissions, 0o600)
     }
 
-    /// A fresh access token rejected by usage causes exactly one exchange and one retry.
-    func test401RefreshesOnceWithLatestCredential() async throws {
+    /// A fresh access token's 401 is not proof that its shared refresh token has been rejected.
+    func testFreshAccess401WaitsForCLIWithoutTokenExchange() async throws {
         let fixture = try Fixture(auth: auth(expired: false))
         defer { fixture.cleanUp() }
-        let server = Server([
-            .init(status: 401, body: "{}"), .init(status: 200, body: tokenBody),
-            .init(status: 200, body: usageBody),
-        ])
-        _ = try await UsageService.fetchClaude(
-            fixture.account, store: fixture.store, transport: server.send)
+        let server = Server([.init(status: 401, body: "{}")])
+        do {
+            _ = try await UsageService.fetchClaude(
+                fixture.account, store: fixture.store, transport: server.send)
+            XCTFail("Expected waiting for shared credentials")
+        } catch ClaudeAuthError.waitingForCLI {}
         let requests = await server.requests
-        XCTAssertEqual(requests.count, 3)
+        XCTAssertEqual(requests.count, 1)
         XCTAssertEqual(
-            requests.last?.value(forHTTPHeaderField: "Authorization"), "Bearer new-access")
+            requests.last?.value(forHTTPHeaderField: "Authorization"), "Bearer old-access")
     }
 
-    /// After proactive rotation a 401 must not exchange the now-obsolete refresh token again.
-    func test401AfterProactiveRefreshDoesNotRotateAgain() async throws {
+    /// An expired access token's 401 waits for the CLI rather than declaring its whole login expired.
+    func testExpiredAccess401DoesNotExchangeRefreshToken() async throws {
         let fixture = try Fixture(auth: auth())
         defer { fixture.cleanUp() }
-        let server = Server([.init(status: 200, body: tokenBody), .init(status: 401, body: "{}")])
+        let server = Server([.init(status: 401, body: "{}")])
         do {
             _ = try await UsageService.fetchClaude(
                 fixture.account, store: fixture.store, transport: server.send)
             XCTFail("Expected authentication failure")
-        } catch ClaudeAuthError.loginRequired {}
+        } catch ClaudeAuthError.waitingForCLI {}
         let requests = await server.requests
-        XCTAssertEqual(requests.count, 2)
+        XCTAssertEqual(requests.count, 1)
         XCTAssertEqual(
-            try fixture.store.auth(for: fixture.account).oauth?.refreshToken, "new-refresh")
+            try fixture.store.auth(for: fixture.account).oauth?.refreshToken, "old-refresh")
     }
 
     /// A live CLI access-token update with matching refresh-token ownership supersedes the snapshot.
@@ -183,13 +177,11 @@ final class ClaudeAuthenticationTests: XCTestCase {
         let fixture = try Fixture(
             auth: auth(), liveAuth: auth("other-access", refresh: "other-refresh", expired: false))
         defer { fixture.cleanUp() }
-        let server = Server([
-            .init(status: 200, body: tokenBody), .init(status: 200, body: usageBody),
-        ])
+        let server = Server([.init(status: 200, body: usageBody)])
         _ = try await UsageService.fetchClaude(
             fixture.account, store: fixture.store, transport: server.send)
         XCTAssertEqual(fixture.store.currentAuth()?.accessToken, "other-access")
-        XCTAssertEqual(try fixture.store.auth(for: fixture.account).accessToken, "new-access")
+        XCTAssertEqual(try fixture.store.auth(for: fixture.account).accessToken, "old-access")
     }
 
     /// Missing managed storage must fail closed instead of adopting whichever CLI login is live.
@@ -215,7 +207,9 @@ final class ClaudeAuthenticationTests: XCTestCase {
                 _ = try await UsageService.fetchClaude(
                     fixture.account, store: fixture.store, transport: server.send)
                 XCTFail("Expected HTTP failure")
-            } catch UsageService.FetchError.http(let actual) { XCTAssertEqual(actual, status) }
+            } catch ClaudeAuthError.permissionDenied {
+                XCTAssertEqual(status, 403)
+            } catch ClaudeAuthError.rateLimited { XCTAssertEqual(status, 429) }
             let requests = await server.requests
             XCTAssertEqual(requests.count, 1)
         }
@@ -279,7 +273,7 @@ final class ClaudeAuthenticationTests: XCTestCase {
         }
     }
 
-    /// Keychain failure remains visible, while the rotated snapshot repairs live storage on retry.
+    /// Legacy saved successors stay readable without a background write racing the external CLI.
     func testFailedKeychainWriteRetainsRotatedSnapshotForRecovery() throws {
         let original = auth()
         let fixture = try Fixture(auth: original, liveAuth: original)
@@ -287,7 +281,8 @@ final class ClaudeAuthenticationTests: XCTestCase {
         let raw = try JSONEncoder().encode(original)
         let denied = ClaudeCredentialStore(
             snapshotsDir: fixture.snapshots, fileURL: fixture.live,
-            readKeychain: { raw }, saveKeychain: { _ in false })
+            readKeychain: { raw }, saveKeychain: { _ in false },
+            profiles: ClaudeProfileStore(fileURL: fixture.settings))
         XCTAssertThrowsError(
             try denied.persistRefreshedAuth(
                 base: original, updated: auth("new", refresh: "rotated", expired: false),
@@ -297,7 +292,7 @@ final class ClaudeAuthenticationTests: XCTestCase {
         }
         XCTAssertEqual(fixture.store.currentAuth()?.accessToken, "old-access")
         XCTAssertEqual(try fixture.store.auth(for: fixture.account).accessToken, "new")
-        XCTAssertEqual(fixture.store.currentAuth()?.accessToken, "new")
+        XCTAssertEqual(fixture.store.currentAuth()?.accessToken, "old-access")
     }
     /// A writable fallback must not hide a denied authoritative Keychain switch.
     func testActivationFailsWithoutChangingFallbackWhenKeychainDeniesWrite() throws {
@@ -319,7 +314,7 @@ final class ClaudeAuthenticationTests: XCTestCase {
             readKeychain: { nil },
             saveKeychain: { data in
                 (try? JSONDecoder().decode(ClaudeAuth.self, from: data).accessToken) == "selected"
-            })
+            }, profiles: ClaudeProfileStore(fileURL: fixture.settings))
         XCTAssertTrue(
             accepted.activate(snapshot: try XCTUnwrap(fixture.account.credentialSnapshot)))
         XCTAssertEqual(fixture.store.currentAuth()?.accessToken, "selected")
@@ -334,12 +329,14 @@ final class ClaudeAuthenticationTests: XCTestCase {
         let newData = try JSONEncoder().encode(newer)
         let liveURL = fixture.live
         let server = Server([.init(status: 401, body: "{}"), .init(status: 200, body: usageBody)])
-        _ = try await UsageService.fetchClaude(fixture.account, store: fixture.store) { request in
-            if request.value(forHTTPHeaderField: "Authorization") == "Bearer old-access" {
-                try SecureFileWriter.write(newData, to: liveURL)
-            }
-            return try await server.send(request)
-        }
+        _ = try await UsageService.fetchClaude(
+            fixture.account, store: fixture.store,
+            transport: { request in
+                if request.value(forHTTPHeaderField: "Authorization") == "Bearer old-access" {
+                    try SecureFileWriter.write(newData, to: liveURL)
+                }
+                return try await server.send(request)
+            })
         let requests = await server.requests
         XCTAssertEqual(requests.count, 2)
         XCTAssertTrue(requests.allSatisfy { $0.httpMethod == "GET" })
@@ -356,12 +353,12 @@ final class ClaudeAuthenticationTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: fixture.live), empty)
     }
 
-    /// Concurrent callers for the same snapshot share one exchange; a later call fetches anew.
+    /// Concurrent callers for one snapshot share a usage read and never exchange shared tokens.
     func testConcurrentRefreshIsCoalesced() async throws {
         let fixture = try Fixture(auth: auth())
         defer { fixture.cleanUp() }
         let server = Server([
-            .init(status: 200, body: tokenBody), .init(status: 200, body: usageBody),
+            .init(status: 200, body: usageBody),
             .init(status: 200, body: usageBody),
         ])
         let store = fixture.store
@@ -376,10 +373,10 @@ final class ClaudeAuthenticationTests: XCTestCase {
             for try await result in group { XCTAssertEqual(result.fiveHour.usedFraction, 0.25) }
         }
         var requests = await server.requests
-        XCTAssertEqual(requests.count, 2)
+        XCTAssertEqual(requests.count, 1)
         _ = try await coordinator.fetch(for: fixture.account)
         requests = await server.requests
-        XCTAssertEqual(requests.count, 3)
+        XCTAssertEqual(requests.count, 2)
     }
 
     // MARK: Multiple Keychain items

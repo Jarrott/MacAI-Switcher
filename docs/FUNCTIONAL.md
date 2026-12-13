@@ -2,23 +2,49 @@
 
 ## Menu bar
 
-The app presents a compact translucent menu. Accounts are grouped in branded
-OpenAI/Codex, Anthropic/Claude, and Google/Gemini sections. Each section uses
-official compact provider artwork, a distinct low-opacity accent, and a bordered
-glass surface. Users can drag provider section headers to reorder sections and
-drag account cards (via their trailing drag handle or display-only usage rows)
-to reorder accounts within each section; order persists in `accounts.json` and
-synchronizes across the menu dropdown, hover account submenu, and Account Settings.
-Each account row shows its plan as a compact accent badge, remaining 5-hour/7-day
-quota (or Pro/Flash daily quota for Gemini), reset dates, manual reset-credit
-availability (for Codex), active state, loading state, and the most recent
-refresh error when applicable.
+The menu defaults to a 584 pt two-column overview, with a transient toolbar choice for
+420 pt grouped single-column browsing. Below 560 pt available width it safely falls back
+to the single column. Both share fixed navigation, four equal 37 pt scope tabs, one native
+scroll document and fixed Add/Settings/Refresh actions. Natural height is capped at
+`min(640, visibleFrame.height - 8)`. Actual native gutter occupancy is measured, never
+hard-coded. Font sizes remain readable; no horizontal scrolling or account-count-driven
+layout is introduced. See [MULTI_ACCOUNT_MENU.md](MULTI_ACCOUNT_MENU.md).
 
-The menu header shows accumulated application runtime ("Total runtime" / "累计运行")
-across launches. It restores the saved SQLite total, adds the current process's
-monotonic interval, and refreshes its text once per minute without triggering any
-provider usage request. Time while the application is closed is excluded. If trial
-metadata is available, both statuses are shown.
+Opening starts with all saved accounts, no search and no expanded account. Search matches
+already available display labels and email; provider scope combines with search and keeps
+canonical order. Counts exclude the independent current CLI. Empty storage, no matching
+saved account and CLI-only states are distinct. The CLI is visible in All/Gemini scope; its header shortcut clears search and reveals
+Gemini scope if needed before scrolling to its real position. It retains all four pool/window readings.
+
+Account title/chevron buttons only expand details (at most one UUID). Only the explicit
+**Switch** button invokes activation; true active state remains provider-specific. If an existing Settings/import entry point really activates a formerly
+failed UUID, the open or reopened menu clears only that UUID's old failure; unrelated failures
+and in-flight provider guards stay intact. An already-active retry issues no activation.
+The fixed footer uses short localized Settings text with the full accessible name. Details
+resolve the current model by UUID and show full names, plan, used/remaining, reset timestamps,
+source/sample information and full errors. Cached errors remain visible in the summary;
+unknown quota is never zero. Codex freshness uses the existing `Usage.fetchedAt`.
+**Locate current** clears search and scopes to the chosen provider without switching.
+
+Grid Order opens the single-column layout without changing scope or search. Only its trailing grips start a reorder. Search disables reorder; all-provider/no-search allows
+provider and account ordering, and a single-provider/no-search scope contains the complete
+canonical group so account UUID mapping remains valid. Filter changes cancel drag snapshots.
+Account Settings retains accessible movement controls. Saved order is never sorted by quota.
+
+The default header has a title/tools row and provider scope. The search icon or `⌘F` reveals
+search in place of the title; a nonempty query remains visible with clear controls.
+Projection counts appear only when search or provider scope is active. The navigation menu contains locate-current
+and unbound CLI destinations. Small official marks, account names and plans identify cards.
+Every window uses a stacked label/14-block/remaining-percent/reset row; narrow cells move
+reset dates below, retaining all blocks and the complete percentage. Exact partial fills
+are retained (69% = nine full blocks plus 66% of the tenth); unknown and zero differ.
+Full freshness/source metadata is in one-action details; cache errors remain visible. Bottom common actions use quiet text/icon controls.
+The More menu contains total runtime, Launch at Login (`⌘L`) and Quit (`⌘Q`).
+Trial metadata, including near-expiry status, stays visible in the header. Native text input
+handles Escape before the menu clear-search/close fallback; Return/Space execute only the
+focused control. The hover **Switch account** submenu retains immediate switching semantics
+with a bounded native account list and fixed management action; recorded Antigravity rows
+remain read-only. Layout is transient and resets to grid on reopen; no persistent UI preference or new provider request policy is introduced.
 
 Runtime is checkpointed to `~/Library/Application Support/AISwitcher/runtime.sqlite`
 every 60 seconds and during normal application termination. Each transaction adds
@@ -39,8 +65,8 @@ size. AppKit rasterizes the SVG at the current display scale and applies native
 template tinting, avoiding bitmap enlargement on Retina screens.
 
 Codex, Claude, and Gemini are separate CLI providers. One account can be active
-for each provider at the same time. Selecting an account replaces only that
-provider's live credential.
+for each provider at the same time. Pressing its explicit Switch action replaces only that
+provider's live credential; browsing never activates.
 
 Available menu actions are:
 
@@ -80,7 +106,7 @@ configured. Placeholder actions must not be presented as working features.
   for a menu-bar-only application.
 - Claude identifiers come from the account UUID Claude Code records in
   `~/.claude.json`, because Claude's credential carries no account identifier and
-  rotates both of its tokens on every refresh. A token-derived identifier would
+  can replace both of its tokens during renewal. A token-derived identifier would
   change under an unchanged account and show the same login twice. The switcher only
   reads that file; it never writes it.
 - The recorded account is authoritative exactly when Claude Code produced the live
@@ -204,7 +230,7 @@ isolated temporary thread; Tab accepts text and Enter never implicitly accepts i
 
 ## Menu interaction regions
 
-- Only each account title row is a switch-account button.
+- Only the explicit account Switch button activates; title/chevron controls browse details.
 - The 5-hour and 7-day bars, percentages, and reset dates are display-only and do
   not trigger account switching.
 - A positive Codex reset-credit count is a separate full-width action row. Its
@@ -227,25 +253,71 @@ isolated temporary thread; Tab accepts text and Enter never implicitly accepts i
 - Action rows, account titles, and account-submenu rows use a neutral translucent
   light-gray surface while hovered instead of the system accent color. The Account
   Settings row remains highlighted while its account submenu is open.
-- Main and submenu surfaces share a lightweight native popover material, subtle
-  cool tint, continuous border, and system-font hierarchy. Desktop colors remain
-  visibly blurred through the panel without reducing primary-text legibility.
-- Main account titles, usage values, reset metadata, menu actions, submenu rows,
-  and their indicator symbols all use regular weight. Hierarchy comes from size,
-  spacing, and opacity rather than bold typography.
-- The visual-effect layer is partially composited rather than fully opaque, so
-  recognizable background color boundaries and silhouettes remain visible under
-  the blur. A low-opacity cool tint and bottom gradient provide text contrast.
-- The MenuBarExtra and account-switcher popover windows clear their own opaque
-  backing surfaces before applying native menu material. The blur therefore
-  samples the actual desktop/window behind the menu rather than an intermediate
-  SwiftUI window color. Transparency is reapplied when the ephemeral window is
-  ordered, activated, rehosted, or redrawn so live display and screenshots use
-  the same composition.
-- Glass intensity is applied through `NSVisualEffectView.alphaValue`, not a
-  SwiftUI opacity wrapper. This keeps real-time WindowServer composition aligned
-  with captured frames. The main menu currently uses a 10% material alpha so
-  browser boundaries remain clearly recognizable behind the text.
+- One full-strength `NSVisualEffectView` with `.behindWindow` material covers header,
+  content, footer and native gutter. Window, material and text alpha stay at 1; an adaptive
+  mist and light card surfaces protect readability. No wallpaper is embedded.
+- Reduced transparency, increased contrast or an unavailable/hidden window uses an opaque
+  adaptive fallback. Offscreen images verify that fallback; controlled Gaussian-blurred
+  synthetic backdrops are separately labeled references, not WindowServer evidence.
+- Scope selection animates for 160 ms only when Reduce Motion is off. Native Button focus
+  and selected accessibility semantics remain; arrow navigation is local to focused tabs.
+- Main account titles, usage values, reset metadata, actions and submenu indicators retain
+  their existing font sizes and regular weights; no global theme or system settings change.
+
+## Google quota display
+
+Short menus keep their natural size. Tall menus cap at 640 pt or the screen's available
+height minus 8 pt. Only the account document scrolls; scope, common actions and search when
+expanded stay fixed, while Quit remains reachable in More. Both axes are clamped, including
+bottom anchors and external screens. No quota rows or actions are removed.
+The menu keeps its local overlay default after AppKit's first preference notification;
+it does not write the user's scrollbar preference. Actual legacy scrollbar occupancy,
+when present, is added to the panel's requested width. If the screen constrains that
+width, menu content reflows to the real clip width and its height is measured again.
+Style changes and short/long content transitions retain visible right edges and bottom actions.
+
+The independent **Antigravity · Current CLI** read-only subsection follows the saved
+Google accounts, preserving all saved provider/account ordering. If no Google account is
+saved, a separate Google section follows the existing providers without creating an account.
+The subsection shows
+official quota even when the CLI response has no identity and no saved accounts exist.
+It always says the account is unconfirmed and unbound to saved accounts. It has no
+selection/import controls and is outside account ordering. Its sample belongs only to
+the CLI context at query time; subsequent login changes are not inferred or tracked.
+All four validated pool/window rows remain visible by default with remaining percentages
+and meters. A concise unconfirmed/unbound label and source/sample/pending summary stay
+visible. A native keyboard-accessible **Source & time details** disclosure contains complete
+**Used X% / Remaining Y%**, full successful sample and reset dates, source, context boundaries
+and any detailed error. Saved Google cards similarly keep their pending/confirmed state
+visible while moving repeated long explanations into details.
+Disclosure indicators match the existing dark surface in both system appearances.
+Errors retain the preceding values/time and show awaiting update;
+15-minute-old/future samples are also pending. The observation is memory-only and starts
+empty on restart. Normal five-minute and manual refreshes share the existing bounded
+official reader and 60-second minimum query interval, without changing saved-account
+values or timestamps from an identity-less CLI result.
+
+Google cards identify Antigravity versus Gemini CLI explicitly. Antigravity shows each
+official Gemini and Claude/GPT pool independently, with its exact 5-hour or weekly window
+and remaining percentage/meter by default. Details retain complete **Used X% / Remaining Y%**,
+reset date/time and separate sample source/time.
+Codex and Claude keep their existing remaining-meter semantics. Missing values stay unknown.
+Snapshots older than 15 minutes, future timestamps and old recorder versions are shown as
+cached / awaiting update; old hook timestamps are explicitly unverified.
+
+Refresh first uses official `agy usage --json` with coalescing and bounded execution. The
+current response (verified with 1.5.29) lacks account identity, so it cannot be assigned
+to any saved account. A newer valid version-2 statusLine event with its own matching email
+can independently update only that account; otherwise the last values and time remain.
+All local entry points apply this trust rule, including opening the menu. Newly accepted
+events clear their own usage error immediately; manual/automatic refresh retains success
+for the exact acknowledged sample while fresh, without changing its sample time.
+Acknowledgements are memory-only. A contaminated future cache cannot block a trusted
+current event; invalid incoming records remain pending and never replace existing data.
+The app does not log in, switch agy accounts or start inference to fill missing quota.
+Ordinary Gemini keeps discovery/import/switching but no longer requests internal quota or
+refreshes OAuth for usage. Its card links to the official `/stats model` instructions.
+See [the exact source and cache contract](API.md#google-usage-official-channels).
 
 ## Usage refresh
 
@@ -253,6 +325,7 @@ isolated temporary thread; Tab accepts text and Enter never implicitly accepts i
   application remains active, and only when the user explicitly chooses Refresh
   Now. Opening or reopening the menu is display-only and never starts a request.
 - Accounts refresh concurrently.
+- Results for removed account UUIDs are ignored, including late errors.
 - A failed refresh retains the last successful snapshot and displays an error;
   it does not silently replace unknown values with zero.
 - Provider payloads report consumed percentages; the menu displays and fills bars
@@ -260,35 +333,57 @@ isolated temporary thread; Tab accepts text and Enter never implicitly accepts i
 - Remaining-quota bars use compact, partially fillable segments. Each usage window
   is red below 10%, yellow from 10% through 50%, and green above 50%. Unknown
   provider values keep a neutral track and `--%` label instead of becoming zero.
-- Access tokens are refreshed shortly before expiry and once after HTTP 401.
-  HTTP 403 does not trigger refresh-token rotation.
+- Codex access tokens are renewed before expiry and once after HTTP 401.
+  Claude shared-login usage follows the read-only policy below. HTTP 403 does not
+  trigger refresh-token rotation.
 
-### Claude renewal and recovery
+### Claude shared-login recovery
 
-- Claude uses `https://platform.claude.com/v1/oauth/token` for renewal.
-- Before usage or a 401 retry, newer live CLI credentials are copied into the
-  snapshot only when an access or refresh token proves continuity. Missing or
-  unreadable snapshots never fall back to an unrelated live account.
-- Overlapping requests for one snapshot share a single operation. A proactive
-  renewal is not followed by another exchange of the old refresh token on 401.
-- Snapshot writes complete before renewed tokens are used. Keychain write failures
-  remain visible even if a fallback file could be written. Saved rotations can
-  repair a matching older live credential on a later refresh without rotating again.
-- Provider metadata outside the owned OAuth fields is preserved during writes.
-- English and Chinese distinguish renewal rejection, transient HTTP/network errors,
-  malformed responses, persistence failures and credentials changed during renewal.
-- A rotation Claude Code performed outside the app is adopted into the snapshot when
-  the recorded account matches, so a superseded refresh token is never presented
-  again. Replaying one is token reuse, which the provider may answer by revoking the
-  whole token family, including the login the CLI is using.
-- A credential the provider rejected with `invalid_grant` is not retried by the
-  five-minute timer. The error stays visible, and the latch releases when the
-  snapshot holds a different generation or the user refreshes explicitly.
-- If both tokens were replaced independently with no provable continuity and no
-  recorded account resolves, the app keeps the account snapshots separate. Import Current Login establishes the current
-  credential; a revoked refresh token may require signing in again once. The app
-  cannot restore tokens revoked by the provider or guarantee persistence when macOS
-  denies access to its credential storage.
+- Browser login, current-login import and file import all use or copy a CLI-owned
+  login. None establishes exclusive refresh ownership, including inactive accounts.
+- Usage polling reads credentials and performs GETs only. It never exchanges shared
+  refresh tokens or writes live credentials. A local mutex cannot protect against an
+  external CLI concurrently renewing the same chain.
+- Before usage and once after 401, the app adopts a related CLI replacement into its
+  snapshot. Existing token continuity/recorded identity rules remain in force; labels
+  and active state cannot establish ownership. Missing snapshots and empty live OAuth
+  material never authorize using another account's login.
+- A saved successor survives stale live discovery, including after restarting with
+  fallback storage and then regaining access to an older Keychain value. Same-generation
+  discovery preserves its known predecessor. Background reads do not repair live
+  storage; user-requested activation retains the existing Keychain write flow.
+- A locally elapsed access TTL does not prove login expiry. Usage 401 with a present
+  refresh token and unknown/future refresh lifetime shows **waiting for Claude Code**.
+  Missing refresh material or a known elapsed login limit shows replacement guidance.
+  The latter hold checks related live credentials before blocking, so an externally
+  published replacement restores automatic usage without clearing locks or replaying tokens.
+- A terminal result belongs to the account and credential generation used by its
+  final failed request, including the one permitted retry. The manager ignores that
+  result if an import has already saved a different generation, so a delayed old
+  401 cannot label or lock the new login. The next normal refresh fetches new usage;
+  unchanged rejected generations remain held for both automatic and manual refresh.
+- If Claude Code is idle, expired shared access can leave cached usage pending. The app
+  cannot promise autonomous renewal of those logins. Actual revocation requires valid
+  replacement credentials via the existing authorized import/login flow; no deletion
+  or repeated sign-in experiment is needed for diagnosis.
+- English and Chinese show permission errors (403), rate limits with retry time (429),
+  transport errors, HTTP failures and unknown/no-quota payloads separately. Empty 200
+  responses do not become successful readings. Last-success timestamps remain visible
+  with **cached / awaiting update** state, and the spinner remains visible with cached data.
+- Automatic/manual requests share per-account request coalescing and 429 Retry-After
+  deadlines. Future numeric/date delays are capped at 24 hours as a local robustness
+  policy, without shortening ordinary delays. Zero allows the next poll or manual
+  request with no internal retry loop; missing/invalid/negative/non-finite values
+  retain the five-minute fallback. While refresh is running, the existing menu action is disabled and says
+  Refreshing; overlapping manager calls join that busy state rather than queueing more work.
+- Login holds, 429 backoff and prior errors are memory-only. A cold restart can probe
+  the unchanged ended generation with one GET, then hold it again after another 401;
+  POST remains zero. Before the first refresh, the previous error is unavailable,
+  while the persisted last-success time remains visible. No new database state is added.
+- Access and optional refresh expiry use CLI metadata without local extension. Test
+  clocks model long sleep gaps and clock skew; no actual 24-hour run is claimed. See
+  [session recovery verification](CLAUDE_SESSION_RECOVERY.md) and
+  [API semantics](API.md#shared-login-ownership-and-usage-recovery).
 
 ### Claude Keychain recovery
 

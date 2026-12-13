@@ -4,13 +4,15 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 CONFIG="${1:-release}"
+if [ "$#" -gt 0 ]; then shift; fi
+# Forward SwiftPM options so builds and caches can stay in an explicitly chosen location.
 APP_NAME="AI Switcher"
 BUNDLE_ID="com.aiswitcher.app"
 
 echo "==> swift build ($CONFIG)"
-swift build -c "$CONFIG"
+swift build -c "$CONFIG" "$@"
 
-BUILD_DIR="$(swift build -c "$CONFIG" --show-bin-path)"
+BUILD_DIR="$(swift build -c "$CONFIG" "$@" --show-bin-path)"
 APP="$BUILD_DIR/$APP_NAME.app"
 
 echo "==> assembling $APP"

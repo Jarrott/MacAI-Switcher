@@ -5,6 +5,39 @@ import XCTest
 @testable import AISwitcher
 
 final class UsageParsingTests: XCTestCase {
+    /// Default persisted Date values use Swift's 2001 reference epoch, not Unix time or quota expiry.
+    func testUsageTimestampUsesSwiftReferenceEpoch() throws {
+        var usage = Usage.empty
+        usage.fetchedAt = Date(timeIntervalSinceReferenceDate: 812_345_678)
+        let raw = try JSONEncoder().encode(usage)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: raw) as? [String: Any])
+        XCTAssertEqual(object["fetchedAt"] as? Double, 812_345_678)
+        XCTAssertEqual(try JSONDecoder().decode(Usage.self, from: raw).fetchedAt, usage.fetchedAt)
+    }
+
+    /// Both locales distinguish cached readings from updated/unknown data and show their timestamp.
+    @MainActor
+    func testClaudeUsageStatusLabelsCachedAndUnknownReadings() {
+        let original = LocalizationManager.shared.language
+        defer { LocalizationManager.shared.language = original }
+        for language in [AppLanguage.english, .chinese] {
+            LocalizationManager.shared.language = language
+            var usage = Usage.empty
+            let locale = LocalizationManager.shared.locale
+            let pending = AccountCardView.usageStatusText(
+                usage: usage, awaitingUpdate: true, locale: locale)
+            XCTAssertFalse(pending.isEmpty)
+            usage.fetchedAt = Date(timeIntervalSince1970: 1_900_000_000)
+            let cached = AccountCardView.usageStatusText(
+                usage: usage, awaitingUpdate: true, locale: locale)
+            let current = AccountCardView.usageStatusText(
+                usage: usage, awaitingUpdate: false, locale: locale)
+            XCTAssertNotEqual(cached, current)
+            XCTAssertNotEqual(cached, pending)
+            XCTAssertTrue(cached.contains(language == .english ? "Cached" : "缓存"))
+        }
+    }
+
     /// The Codex backend may reverse or omit windows; classification must use
     /// `limit_window_seconds` instead of trusting primary/secondary position.
     func testCodexWindowsAreClassifiedByDuration() throws {
@@ -427,7 +460,10 @@ final class UsageParsingTests: XCTestCase {
     /// Settings mutations persist a custom label and never remove a live account.
     @MainActor
     func testAccountSettingsRenameAndRemovalRules() {
-        let manager = AccountsManager(ephemeral: true)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
+            UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let manager = isolatedAccountsManager(at: directory, ephemeral: true)
         manager.installMockData()
 
         let activeAccount = manager.accounts[0]

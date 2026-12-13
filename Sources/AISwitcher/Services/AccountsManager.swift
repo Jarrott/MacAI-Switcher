@@ -6,37 +6,7 @@ import Observation
 @MainActor
 @Observable
 final class AccountsManager {
-    enum ImportResult {
-        case added(Account)
-        case updated(Account)
-
-        var account: Account {
-            switch self {
-            case .added(let account), .updated(let account): return account
-            }
-        }
-    }
-
-    enum ImportError: Error, LocalizedError {
-        case unreadableFile
-        case invalidCredential
-        case missingAccountIdentity
-        case snapshotWriteFailed
-        case activationFailed
-
-        var errorDescription: String? {
-            switch self {
-            case .unreadableFile: return "The selected file could not be read."
-            case .invalidCredential: return "The selected file is not a valid provider credential."
-            case .missingAccountIdentity:
-                return "The credential does not contain an account identity."
-            case .snapshotWriteFailed: return "The credential could not be stored securely."
-            case .activationFailed: return "The credential was saved but could not be activated."
-            }
-        }
-    }
-
-    static let shared = AccountsManager()
+    static let shared = AccountsManager(queryCurrentAntigravity: true)
 
     private(set) var accounts: [Account] = []
     /// Codex, Claude, and Gemini have independent live credentials, so each
@@ -48,6 +18,8 @@ final class AccountsManager {
     var isRefreshing = false
     private(set) var resettingAccountIDs: Set<UUID> = []
     private(set) var refreshErrors: [UUID: String] = [:]
+    /// Unbound official CLI observation; intentionally excluded from persisted account data.
+    private(set) var currentAntigravityUsage = CurrentAntigravityUsage()
     /// Credential generations the provider has already rejected, keyed by account.
     private var rejectedCredentials: [UUID: String] = [:]
     var lastError: String?
@@ -66,6 +38,9 @@ final class AccountsManager {
     private let geminiStore: GeminiCredentialStore
     /// Antigravity (`agy`) statusLine usage cache store; `nil` in ephemeral mode unless injected.
     private let antigravityStore: AntigravityUsageStore?
+    private let antigravityCoordinator: AntigravityUsageCoordinator
+    private var antigravityAccountState = AntigravityAccountState()
+    private let queryCurrentAntigravity: Bool
     /// Usage transport, injected so refresh behavior is testable without network.
     private let fetchUsage: @Sendable (Account) async throws -> Usage
 
@@ -76,6 +51,8 @@ final class AccountsManager {
         codexStore: CodexCredentialStore = .shared,
         geminiStore: GeminiCredentialStore = .shared,
         antigravityStore: AntigravityUsageStore? = nil,
+        antigravityCoordinator: AntigravityUsageCoordinator? = nil,
+        queryCurrentAntigravity: Bool = false,
         fetchUsage: @escaping @Sendable (Account) async throws -> Usage = {
             try await UsageService.fetch(for: $0)
         }
@@ -85,7 +62,13 @@ final class AccountsManager {
         self.codexStore = codexStore
         self.geminiStore = geminiStore
         self.antigravityStore = antigravityStore ?? (ephemeral ? nil : .shared)
+        self.antigravityCoordinator =
+            antigravityCoordinator
+            ?? (ephemeral
+                ? AntigravityUsageCoordinator(query: { throw GoogleUsageError.cliMissing })
+                : .shared)
         self.fetchUsage = fetchUsage
+        self.queryCurrentAntigravity = queryCurrentAntigravity
         if let persistenceURL {
             try? FileManager.default.createDirectory(
                 at: persistenceURL.deletingLastPathComponent(),
@@ -124,28 +107,6 @@ final class AccountsManager {
         }
     }
 
-    /// Normalize a stored provider order so every supported provider appears exactly once.
-    nonisolated static func normalizedProviderOrder(_ stored: [Provider]?) -> [Provider] {
-        var result: [Provider] = []
-        for provider in stored ?? [] where !result.contains(provider) {
-            result.append(provider)
-        }
-        for provider in Provider.allCases where !result.contains(provider) {
-            result.append(provider)
-        }
-        return result
-    }
-
-    /// Return only providers that have accounts, ordered by `order` (defaulting to `Provider.allCases`).
-    nonisolated static func visibleProviders(
-        in accounts: [Account],
-        order: [Provider] = Provider.allCases
-    ) -> [Provider] {
-        normalizedProviderOrder(order).filter { provider in
-            accounts.contains { $0.provider == provider }
-        }
-    }
-
     /// Whether this account owns its provider's live CLI credential.
     func isActive(_ account: Account) -> Bool {
         activeAccountIDs[account.provider] == account.id
@@ -162,62 +123,27 @@ final class AccountsManager {
         resettingAccountIDs.contains(account.id)
     }
 
-    /// Load synthetic preview accounts; optionally show Codex recovery text without disk or HTTP access.
-    func installMockData(codexAuthError: Bool = false) {
-        func date(_ day: Int) -> Date {
-            var c = DateComponents()
-            c.year = 2026
-            c.month = 8
-            c.day = day
-            return Calendar(identifier: .gregorian).date(from: c) ?? Date(timeIntervalSince1970: 0)
-        }
-        var a = Account(
-            provider: .codex, label: "alice_dev", email: nil,
-            plan: .pro, accountID: "mock-1", credentialSnapshot: nil)
-        a.usage = Usage(
-            fiveHour: UsageWindow(usedFraction: 0.65, resetsAt: date(8)),
-            sevenDay: UsageWindow(usedFraction: 0.93, resetsAt: date(8)),
-            resetsAvailable: 0, fetchedAt: Date())
-        var b = Account(
-            provider: .codex, label: "bob_codex", email: nil,
-            plan: .pro, accountID: "mock-2", credentialSnapshot: nil)
-        b.usage = Usage(
-            fiveHour: UsageWindow(usedFraction: nil, resetsAt: nil),
-            sevenDay: UsageWindow(usedFraction: 0.19, resetsAt: date(9)),
-            resetsAvailable: 1,
-            fetchedAt: Date(),
-            resetCredits: [
-                ResetCredit(
-                    id: "mock-reset-1",
-                    title: "One free rate limit reset",
-                    expiresAt: date(9)
-                )
-            ])
-        var c = Account(
-            provider: .claude, label: "Claude", email: nil,
-            plan: .pro, accountID: "mock-3", credentialSnapshot: nil)
-        c.usage = Usage(
-            fiveHour: UsageWindow(usedFraction: 0.27, resetsAt: date(9)),
-            sevenDay: UsageWindow(usedFraction: 0.03, resetsAt: date(10)),
-            resetsAvailable: nil,
-            fetchedAt: Date()
-        )
-        var d = Account(
-            provider: .gemini, label: "gemini-dev", email: nil,
-            plan: .pro, accountID: "mock-4", credentialSnapshot: nil)
-        d.usage = Usage(
-            fiveHour: UsageWindow(usedFraction: 0.22, resetsAt: date(9)),
-            sevenDay: UsageWindow(usedFraction: 0.08, resetsAt: date(9)),
-            resetsAvailable: nil,
-            fetchedAt: Date()
-        )
+    /// Load synthetic preview accounts with optional provider errors, without disk or HTTP access.
+    func installMockData(codexAuthError: Bool = false, claudeAuthError: ClaudeAuthError? = nil) {
+        let fixture = AccountPreviewFixtures.accounts()
+        let (a, b, c, d) = (fixture[0], fixture[1], fixture[2], fixture[3])
         providerOrder = Provider.allCases
         accounts = [a, b, c, d]
         if codexAuthError { record(CodexAuthError.loginRequired, for: a.id) }
+        if let claudeAuthError { record(claudeAuthError, for: c.id) }
         activeAccountIDs[.codex] = a.id
         activeAccountIDs[.claude] = c.id
         activeAccountIDs[.gemini] = d.id
         trialRemaining = 2 * 86_400 + 16 * 3_600 + 52 * 60
+    }
+
+    /// Install only synthetic Google UI states; no storage, CLI, or networking occurs.
+    func installGooglePreview(stale: Bool) {
+        accounts = GoogleUsagePreview.accounts(stale: stale)
+        activeAccountIDs = [:]
+        if stale, let account = accounts.first {
+            record(GoogleUsageError.identityUnconfirmed, for: account.id)
+        }
     }
 
     /// Load the persisted store into an ephemeral manager (used by the previewer).
@@ -261,44 +187,22 @@ final class AccountsManager {
         return syncAntigravityAccounts()
     }
 
-    /// Reconcile every locally recorded Antigravity (`agy`) account snapshot without network calls.
+    /// Apply the same identity/version/time policy used by refresh to menu, discovery and import.
+    /// Only a genuinely accepted sample clears its own error; legacy cache stays visibly pending.
     @discardableResult
-    func syncAntigravityAccounts() -> [ImportResult] {
+    func syncAntigravityAccounts(updateExistingUsage: Bool = true) -> [ImportResult] {
+        try? antigravityStore?.upgradeInstalledRecorder()
         guard let file = antigravityStore?.loadFile() else { return [] }
-        let sortedSnapshots = file.accounts.values.sorted {
-            $0.email.localizedCaseInsensitiveCompare($1.email) == .orderedAscending
+        let result = antigravityAccountState.synchronize(
+            file, accounts: &accounts,
+            activeIDs: &activeAccountIDs, updateExistingUsage: updateExistingUsage,
+            now: antigravityCoordinator.validationTime)
+        for id in result.recovered { refreshErrors.removeValue(forKey: id) }
+        if refreshErrors.isEmpty, lastError == "Some usage data could not be refreshed" {
+            lastError = nil
         }
-        let activeKey = file.activeEmail?.trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-        var results: [ImportResult] = []
-        for snapshot in sortedSnapshots {
-            let trimmedEmail = snapshot.email.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmedEmail.isEmpty else { continue }
-            let usage = UsageService.parseAntigravityQuota(snapshot)
-            let discovered = Account(
-                provider: .gemini,
-                label: GeminiCredentialStore.preferredLabel(email: trimmedEmail, name: nil),
-                email: trimmedEmail,
-                plan: usage.discoveredPlan ?? PlanTier.parse(snapshot.planTier),
-                accountID: AntigravityUsageStore.accountID(forEmail: trimmedEmail),
-                credentialSnapshot: nil,
-                usage: usage
-            )
-            let isLiveActive = trimmedEmail.lowercased() == activeKey
-            let result = reconcile(discovered, markActive: isLiveActive)
-            if let index = accounts.firstIndex(where: { $0.id == result.account.id }) {
-                accounts[index].usage = usage
-                if let plan = usage.discoveredPlan, plan != .unknown {
-                    accounts[index].plan = plan
-                }
-                refreshErrors.removeValue(forKey: result.account.id)
-            }
-            results.append(result)
-        }
-        if !results.isEmpty {
-            persist()
-        }
-        return results
+        if !result.results.isEmpty { persist() }
+        return result.results
     }
 
     func discoverLiveAccounts() async {
@@ -555,93 +459,6 @@ final class AccountsManager {
         return true
     }
 
-    /// Read and snapshot the live Codex login off the main actor; injected paths isolate tests.
-    nonisolated static func buildCodexAccount(store: CodexCredentialStore = .shared) -> Account? {
-        guard let auth = store.currentAuth(),
-            auth.tokens?.accessToken != nil,
-            let accountID = auth.accountID
-        else { return nil }
-        let snap = store.snapshotCurrent(accountID: accountID)
-        return makeCodexAccount(auth: auth, snapshot: snap)
-    }
-
-    /// Convert validated Codex credential metadata into the persisted account model.
-    nonisolated static func makeCodexAccount(auth: CodexAuth, snapshot: String?) -> Account {
-        Account(
-            provider: .codex,
-            label: preferredCodexLabel(email: auth.email, name: auth.name),
-            email: auth.email,
-            plan: PlanTier.parse(auth.planType),
-            accountID: auth.accountID,
-            credentialSnapshot: snapshot
-        )
-    }
-
-    /// Resolve the reference-compatible Codex label from identity claims.
-    ///
-    /// - Parameters:
-    ///   - email: ChatGPT email claim; its local part is preferred.
-    ///   - name: Profile name used only when the email is unavailable.
-    /// - Returns: Stable display label without exposing the full email address.
-    nonisolated static func preferredCodexLabel(email: String?, name: String?) -> String {
-        email?.components(separatedBy: "@").first.flatMap { $0.isEmpty ? nil : $0 }
-            ?? name?.components(separatedBy: " ").first.flatMap { $0.isEmpty ? nil : $0 }
-            ?? "Codex"
-    }
-
-    nonisolated static func buildClaudeAccount(
-        store: ClaudeCredentialStore = .shared
-    ) -> Account? {
-        guard let live = store.resolveLiveAccount() else { return nil }
-        return makeClaudeAccount(
-            auth: live.auth, accountID: live.accountID, snapshot: live.snapshot)
-    }
-
-    /// Convert validated Claude credential metadata into the persisted account model.
-    /// Claude's credential carries no identity of its own, so the label stays generic
-    /// until Claude Code's recorded account resolves one.
-    nonisolated static func makeClaudeAccount(
-        auth: ClaudeAuth,
-        accountID: String,
-        snapshot: String?
-    ) -> Account {
-        Account(
-            provider: .claude,
-            label: auth.accountIdentity?.label ?? Provider.claude.displayName,
-            email: auth.accountIdentity?.email,
-            plan: PlanTier.parse(auth.planType),
-            accountID: accountID,
-            credentialSnapshot: snapshot
-        )
-    }
-
-    nonisolated static func buildGeminiAccount(
-        store: GeminiCredentialStore = .shared
-    ) -> Account? {
-        guard let live = store.resolveLiveAccount() else { return nil }
-        return makeGeminiAccount(
-            auth: live.auth,
-            accountID: live.accountID,
-            snapshot: live.snapshot
-        )
-    }
-
-    /// Convert validated Gemini credential metadata into the persisted account model.
-    nonisolated static func makeGeminiAccount(
-        auth: GeminiAuth,
-        accountID: String,
-        snapshot: String?
-    ) -> Account {
-        Account(
-            provider: .gemini,
-            label: GeminiCredentialStore.preferredLabel(email: auth.email, name: auth.name),
-            email: auth.email,
-            plan: .unknown,
-            accountID: accountID,
-            credentialSnapshot: snapshot
-        )
-    }
-
     /// Merge a discovered/imported account while retaining its model identity and usage.
     private func reconcile(_ discovered: Account, markActive: Bool) -> ImportResult {
         let existingIndex = accounts.firstIndex {
@@ -873,32 +690,44 @@ final class AccountsManager {
 
     /// Refresh all account usage concurrently while retaining last-known-good data.
     ///
-    /// - Parameter retryingRejectedLogins: Clears the latch that holds back accounts
-    ///   whose stored credential the provider already rejected. User-initiated
-    ///   refreshes pass `true`; the five-minute timer does not.
+    /// - Parameter retryingRejectedLogins: User-initiated refreshes pass `true` to
+    ///   release non-Claude provider latches. Claude always rechecks live storage,
+    ///   but never replays an unchanged rejected generation, even on manual refresh.
     /// - Side effects: Per-account failures are recorded in `refreshErrors`; successful
-    ///   snapshots are persisted atomically. Overlapping refresh attempts are coalesced.
+    ///   snapshots are persisted atomically. The independent current CLI observation is
+    ///   memory-only and never assigned to an account. Overlapping attempts are coalesced.
     ///   Provider renewal failures are localized on the main actor without including
     ///   provider response bodies or credentials.
     func refreshAll(retryingRejectedLogins: Bool = false) async {
         guard !isRefreshing else { return }
         isRefreshing = true
         defer { isRefreshing = false }
-        if retryingRejectedLogins { rejectedCredentials.removeAll() }
-        _ = syncAntigravityAccounts()
+        if retryingRejectedLogins {
+            for account in accounts where account.provider != .claude {
+                rejectedCredentials.removeValue(forKey: account.id)
+            }
+        }
+        _ = syncAntigravityAccounts(updateExistingUsage: false)
+        async let currentCLIRefresh: Void = refreshCurrentAntigravityUsage()
 
+        let startingUsage = Dictionary(uniqueKeysWithValues: accounts.map { ($0.id, $0.usage) })
         await withTaskGroup(of: (UUID, Usage?, Error?).self) { group in
             let fetch = fetchUsage
             let agyStore = antigravityStore
-            for account in accounts where !isRefreshBlocked(account) {
+            let agyCoordinator = antigravityCoordinator
+            for account in accounts {
+                let accepted = antigravityAccountState.acknowledgement(
+                    for: account, now: antigravityCoordinator.validationTime)
+                if await isRefreshBlocked(account) { continue }
                 group.addTask {
                     do {
                         if account.provider == .gemini,
                             AntigravityUsageStore.isAntigravityAccountID(account.accountID),
                             let agyStore
                         {
-                            let usage = try UsageService.fetchAntigravity(
-                                account, store: agyStore)
+                            let usage = try await UsageService.fetchAntigravity(
+                                account, store: agyStore, coordinator: agyCoordinator,
+                                acceptedSample: accepted)
                             return (account.id, usage, nil)
                         }
                         return (account.id, try await fetch(account), nil)
@@ -909,32 +738,70 @@ final class AccountsManager {
             }
             for await (id, usage, error) in group {
                 if let usage, let index = accounts.firstIndex(where: { $0.id == id }) {
-                    accounts[index].usage = usage
+                    if AntigravityUsageStore.isAntigravityAccountID(accounts[index].accountID) {
+                        guard
+                            antigravityAccountState.accept(
+                                usage, for: &accounts[index],
+                                now: antigravityCoordinator.validationTime)
+                        else { continue }
+                    } else {
+                        accounts[index].usage = usage
+                    }
                     if let plan = usage.discoveredPlan, plan != .unknown {
                         accounts[index].plan = plan
                     }
                     refreshErrors.removeValue(forKey: id)
                     rejectedCredentials.removeValue(forKey: id)
                 } else if let error {
+                    if let account = accounts.first(where: { $0.id == id }),
+                        account.usage != startingUsage[id],
+                        antigravityAccountState.acknowledgement(
+                            for: account, now: antigravityCoordinator.validationTime) != nil
+                    {
+                        continue
+                    }
                     record(error, for: id)
                 }
             }
         }
+        await currentCLIRefresh
         lastError = refreshErrors.isEmpty ? nil : "Some usage data could not be refreshed"
         persist()
     }
 
-    /// Store one localized failure and latch a credential the provider rejected.
+    /// Observe the official CLI context independently from saved accounts, using the shared
+    /// bounded/coalesced reader. Failure retains the previous sample and time in memory only.
+    /// Never creates an account, infers identity, switches credentials or persists this observation.
+    private func refreshCurrentAntigravityUsage() async {
+        guard queryCurrentAntigravity else { return }
+        currentAntigravityUsage.beginRefresh()
+        do {
+            let report = try await antigravityCoordinator.read()
+            currentAntigravityUsage.complete(.success(report))
+        } catch {
+            currentAntigravityUsage.complete(.failure(error as? GoogleUsageError ?? .commandFailed))
+        }
+    }
+
+    /// Store a localized failure; Claude terminal results can latch only their actual failed request.
+    /// - Parameters: `error` is the completed operation's result; `id` is its managed account ID.
+    /// - Side effects: Updates in-memory errors/holds only. A mismatched account or replaced Claude
+    ///   generation is ignored, preserving concurrent imports. Unbound legacy errors never latch.
     private func record(_ error: Error, for id: UUID) {
+        guard accounts.contains(where: { $0.id == id }) else { return }
         if let authError = error as? CodexAuthError {
             refreshErrors[id] = authError.displayMessage
         } else if let authError = error as? ClaudeAuthError {
-            refreshErrors[id] = authError.displayMessage
-            if case .loginRequired = authError,
-                let account = accounts.first(where: { $0.id == id })
-            {
-                rejectedCredentials[id] = credentialGeneration(of: account)
+            if case .loginRequiredForRequest(let requestAccountID, let fingerprint) = authError {
+                guard requestAccountID == id,
+                    let account = accounts.first(where: { $0.id == id && $0.provider == .claude }),
+                    claudeStore.snapshotFingerprint(account.credentialSnapshot) == fingerprint
+                else { return }
+                rejectedCredentials[id] = fingerprint
             }
+            refreshErrors[id] = authError.displayMessage
+        } else if let googleError = error as? GoogleUsageError {
+            refreshErrors[id] = googleError.displayMessage
         } else if let authError = error as? GeminiAuthError {
             refreshErrors[id] = authError.displayMessage
             if case .loginRequired = authError,
@@ -947,15 +814,19 @@ final class AccountsManager {
         }
     }
 
-    /// Whether this account's stored credential was already rejected by the provider.
+    /// Whether this stored generation was already classified as requiring a replacement login.
     ///
-    /// Claude rotates refresh tokens and a rejected one stays rejected until the
-    /// credential changes. Presenting it again every five minutes replays a consumed
-    /// token, which providers treat as token reuse and may answer by revoking the
-    /// whole token family — including the login Claude Code is still using. The latch
-    /// releases itself as soon as the snapshot holds a different generation.
-    private func isRefreshBlocked(_ account: Account) -> Bool {
+    /// Claude usage never exchanges shared refresh tokens. An access-only 401 with
+    /// renewable/unknown login lifetime is retryable; only a known ended or missing
+    /// refresh credential is latched. Check related live storage before the latch,
+    /// so a CLI replacement can recover automatically without user intervention.
+    /// No provider request is made by this check, and unrelated accounts remain isolated.
+    private func isRefreshBlocked(_ account: Account) async -> Bool {
         guard let rejected = rejectedCredentials[account.id] else { return false }
+        if account.provider == .claude {
+            let store = claudeStore
+            _ = await Task.detached(priority: .utility) { try? store.auth(for: account) }.value
+        }
         guard credentialGeneration(of: account) == rejected else {
             rejectedCredentials.removeValue(forKey: account.id)
             return false

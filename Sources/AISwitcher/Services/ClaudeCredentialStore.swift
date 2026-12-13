@@ -12,12 +12,13 @@ struct ClaudeAuth: Codable, Sendable {
         var accessToken: String?
         var refreshToken: String?
         var expiresAt: Double?  // unix ms
+        var refreshTokenExpiresAt: Double?  // unix ms, if provided by the CLI
         var scopes: [String]?
         var subscriptionType: String?
         var rateLimitTier: String?
 
         enum CodingKeys: String, CodingKey {
-            case accessToken, refreshToken, expiresAt, scopes
+            case accessToken, refreshToken, expiresAt, refreshTokenExpiresAt, scopes
             case subscriptionType, rateLimitTier
         }
     }
@@ -34,6 +35,14 @@ struct ClaudeAuth: Codable, Sendable {
     /// OAuth access-token expiry converted from Claude Code's Unix milliseconds.
     var accessTokenExpiry: Date? {
         guard let milliseconds = oauth?.expiresAt, milliseconds.isFinite else { return nil }
+        return Date(timeIntervalSince1970: milliseconds / 1_000)
+    }
+
+    /// A provider-supplied login/refresh limit, distinct from access-token and quota-window expiry.
+    var refreshTokenExpiry: Date? {
+        guard let milliseconds = oauth?.refreshTokenExpiresAt, milliseconds.isFinite else {
+            return nil
+        }
         return Date(timeIntervalSince1970: milliseconds / 1_000)
     }
 }
@@ -91,8 +100,9 @@ final class ClaudeCredentialStore: Sendable {
     /// Resolve one managed credential and synchronize a provably related live rotation.
     /// - Parameter account: Account whose snapshot owns the request.
     /// - Returns: Latest related credential. Missing snapshots never fall back to another login.
-    /// - Throws: Sanitized read/write errors. A failed live write can be retried from the snapshot.
-    /// - Side effects: Saves newer live tokens, or repairs an older live copy after a failed write.
+    /// - Throws: Sanitized snapshot read/write errors.
+    /// - Side effects: Saves verified newer live tokens into the snapshot. Never writes live
+    ///   credentials while observing usage: an external CLI can be renewing the same chain.
     func auth(for account: Account) throws -> ClaudeAuth {
         guard let filename = account.credentialSnapshot,
             let url = snapshotURL(for: filename),
@@ -100,13 +110,12 @@ final class ClaudeCredentialStore: Sendable {
             let access = saved.accessToken, !access.isEmpty
         else { throw ClaudeAuthError.missingCredentials }
         guard let liveData = liveData(),
-            let live = try? JSONDecoder().decode(ClaudeAuth.self, from: liveData)
+            let live = try? JSONDecoder().decode(ClaudeAuth.self, from: liveData),
+            let liveAccess = live.accessToken, !liveAccess.isEmpty
         else { return saved }
         if let previous = saved.previousCredentialFingerprint,
             previous == Self.fingerprint(live)
         {
-            let data = try mergingOAuth(saved, into: liveData, managed: .stripped)
-            try writeLiveData(data, replacing: live)
             return saved
         }
         guard Self.sharesCredential(saved, live) else {
@@ -115,14 +124,14 @@ final class ClaudeCredentialStore: Sendable {
         let liveIsNewer =
             (live.accessTokenExpiry ?? .distantPast) > (saved.accessTokenExpiry ?? .distantPast)
         if liveIsNewer {
-            return try adoptLive(live, data: liveData, identity: saved.accountIdentity, url: url)
+            return try adoptLive(live, data: liveData, replacing: saved, url: url)
         }
         return saved
     }
 
     /// Follow a token rotation Claude Code performed outside the switcher.
     ///
-    /// Claude rotates both tokens on every refresh, so a token mismatch alone is
+    /// Claude Code can replace both tokens, so a token mismatch alone is
     /// not evidence of a different login. Only the CLI's recorded account identity
     /// can tell a rotation apart from a different account, and it is trusted only
     /// while no managed snapshot already owns the live credential — right after the
@@ -140,34 +149,39 @@ final class ClaudeCredentialStore: Sendable {
             snapshotOwning(live) == nil,
             profiles.liveIdentity()?.accountUUID == identity.accountUUID
         else { return saved }
-        return try adoptLive(live, data: data, identity: identity, url: url)
+        return try adoptLive(live, data: data, replacing: saved, url: url)
     }
 
     /// Store a live credential generation as this account's snapshot.
     /// Live credentials never carry managed metadata, so the resolved identity is
-    /// reattached instead of being dropped with the superseded generation.
+    /// reattached. The predecessor is retained so a temporarily unreadable Keychain
+    /// cannot later roll a snapshot back after a newer fallback was adopted.
     private func adoptLive(
-        _ live: ClaudeAuth, data: Data, identity: ClaudeAccountIdentity?, url: URL
+        _ live: ClaudeAuth, data: Data, replacing saved: ClaudeAuth, url: URL
     ) throws -> ClaudeAuth {
+        let previous = Self.fingerprint(saved)
         let merged = try mergingOAuth(
-            live, into: data, managed: ManagedFields(identity: identity))
+            live, into: data,
+            managed: ManagedFields(previousFingerprint: previous, identity: saved.accountIdentity))
         do { try SecureFileWriter.write(merged, to: url) } catch {
             throw ClaudeAuthError.persistence
         }
         var adopted = live
-        adopted.previousCredentialFingerprint = nil
-        adopted.accountIdentity = identity
+        adopted.previousCredentialFingerprint = previous
+        adopted.accountIdentity = saved.accountIdentity
         return adopted
     }
 
-    /// The managed snapshot whose OAuth tokens the live credential already matches.
-    /// A match proves the switcher, not Claude Code, produced the live credential.
+    /// The snapshot owning this live generation or its saved successor after a failed live write.
+    /// A preceding-generation match must never be rediscovered as a new login or saved over its successor.
     private func snapshotOwning(_ live: ClaudeAuth) -> String? {
+        let fingerprint = Self.fingerprint(live)
         let names =
             (try? FileManager.default.contentsOfDirectory(atPath: snapshotsDir.path)) ?? []
         return names.sorted().first { name in
             guard name.hasSuffix(".json"), let candidate = loadSnapshot(name) else { return false }
             return Self.sharesCredential(candidate, live)
+                || (fingerprint != nil && candidate.previousCredentialFingerprint == fingerprint)
         }
     }
 
@@ -194,7 +208,7 @@ final class ClaudeCredentialStore: Sendable {
     /// - Parameter auth: Parsed Claude credential.
     /// - Returns: The account's stable identifier, or `nil` without OAuth material.
     ///
-    /// Claude rotates both tokens on every refresh, so a token-derived identifier
+    /// Claude Code can replace both tokens, so a token-derived identifier
     /// changes under an unchanged account and makes the same login look like a new
     /// one. A resolved account identity is therefore always preferred; the token
     /// digest survives only as a last resort for credentials Claude Code has not
@@ -231,8 +245,18 @@ final class ClaudeCredentialStore: Sendable {
             let access = live.accessToken, !access.isEmpty
         else { return nil }
         let owner = snapshotOwning(live)
-        if let owner {
-            live.accountIdentity = loadSnapshot(owner)?.accountIdentity
+        if let owner, let saved = loadSnapshot(owner) {
+            if let previous = saved.previousCredentialFingerprint,
+                previous == Self.fingerprint(live)
+            {
+                // Discovery precedes usage at startup. Keep the durable successor without
+                // writing back over a CLI that may be renewing its live credential.
+                let accountID =
+                    saved.accountIdentity?.accountID
+                    ?? String(owner.dropLast(".json".count))
+                return LiveAccount(auth: saved, accountID: accountID, snapshot: owner)
+            }
+            live.accountIdentity = saved.accountIdentity
         } else {
             live.accountIdentity = profiles.liveIdentity()
         }
@@ -241,8 +265,18 @@ final class ClaudeCredentialStore: Sendable {
                 ?? owner.map({ String($0.dropLast(".json".count)) })
                 ?? stableAccountID(for: live)
         else { return nil }
+        // Discovery may see the same successor repeatedly via the fallback while
+        // Keychain is unavailable. Never erase its known predecessor on that path.
+        if let saved = owner.flatMap({ loadSnapshot($0) }) ?? loadSnapshot("\(accountID).json") {
+            live.previousCredentialFingerprint =
+                Self.fingerprint(saved) == Self.fingerprint(live)
+                ? saved.previousCredentialFingerprint : Self.fingerprint(saved)
+        }
         let merged = try? mergingOAuth(
-            live, into: data, managed: ManagedFields(identity: live.accountIdentity))
+            live, into: data,
+            managed: ManagedFields(
+                previousFingerprint: live.previousCredentialFingerprint,
+                identity: live.accountIdentity))
         let filename = merged.flatMap { snapshot(data: $0, accountID: accountID) }
         return LiveAccount(auth: live, accountID: accountID, snapshot: filename)
     }
@@ -313,13 +347,14 @@ final class ClaudeCredentialStore: Sendable {
         }
     }
 
-    /// Persist a rotated credential before exposing its access token to usage requests.
+    /// Legacy rotation persistence, retained for compatibility regression fixtures.
+    /// No production usage/login path calls this method: shared CLI credentials are observed only.
     /// - Parameters: `base` is the generation exchanged; `updated` contains new OAuth fields;
     ///   `snapshot` is the owned managed filename.
     /// - Throws: A sanitized storage/conflict error when a changed generation is observed.
     /// - Side effects: Atomically saves the snapshot first, then updates only matching live tokens.
-    ///   Unknown provider JSON fields survive. A generation fingerprint allows a failed live write
-    ///   to be retried on the next read without exchanging the refresh token again.
+    ///   Unknown provider JSON fields survive. A generation fingerprint prevents stale live
+    ///   credentials from replacing the durable successor; reads do not retry live writes.
     func persistRefreshedAuth(base: ClaudeAuth, updated: ClaudeAuth, snapshot: String?) throws {
         guard let snapshot, let url = snapshotURL(for: snapshot),
             let raw = try? Data(contentsOf: url),

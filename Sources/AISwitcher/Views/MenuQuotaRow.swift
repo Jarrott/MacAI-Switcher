@@ -1,0 +1,75 @@
+import SwiftUI
+
+/// One shared quota format: window, 14 precise blocks, right-aligned percentage, then short reset.
+/// Constrained cells move only the date down first; extremely narrow cells retain a full-width bar.
+struct MenuQuotaRow: View {
+    let label: String
+    let window: UsageWindow
+    let locale: Locale
+    var showsReset = true
+    @Environment(\.colorScheme) private var scheme
+
+    @State private var availableWidth: CGFloat = 0
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 3) {
+            if availableWidth >= 194 {
+                HStack(spacing: 7) {
+                    title
+                    meter.frame(maxWidth: .infinity)
+                    percentage
+                    if showsReset && availableWidth >= 243 {
+                        Text(resetText).frame(width: 42, alignment: .trailing)
+                    }
+                }
+            } else {
+                HStack {
+                    Text(label).fixedSize()
+                    Spacer(minLength: 4)
+                    percentage
+                }
+                meter
+            }
+            if showsReset && availableWidth < 243 {
+                Text(resetText).font(.system(size: 11.5)).foregroundStyle(.secondary)
+            }
+        }
+        .font(.system(size: 12.5)).foregroundStyle(.primary)
+        .frame(maxWidth: .infinity)
+        .onGeometryChange(for: CGFloat.self) {
+            $0.size.width
+        } action: {
+            availableWidth = $0
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityValue(
+            appLocalized("menu.remaining") + " " + window.remainingPercentText
+                + (showsReset ? ", " + resetText : ""))
+    }
+    private var title: some View { Text(label).lineLimit(1).frame(width: 38, alignment: .leading) }
+    private var percentage: some View {
+        Text(window.remainingPercentText).monospacedDigit().fontWeight(.medium)
+            .foregroundStyle(MenuPalette.quota(window.remainingQuotaLevel, scheme: scheme))
+            .frame(width: 38, alignment: .trailing).fixedSize()
+    }
+    private var meter: some View {
+        SegmentedUsageBar(
+            fraction: window.remainingFraction,
+            fillColor: MenuPalette.quota(window.remainingQuotaLevel, scheme: scheme)
+        )
+        .frame(height: 7)
+    }
+    /// Optional dates stay unknown, using the existing localized short date convention.
+    private var resetText: String {
+        guard let date = window.resetsAt else { return "--" }
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        if locale.language.languageCode?.identifier == "zh" {
+            formatter.setLocalizedDateFormatFromTemplate("Md")
+        } else {
+            formatter.dateFormat = "d MMM"
+        }
+        return formatter.string(from: date)
+    }
+}
