@@ -688,7 +688,16 @@ final class AccountsManager {
         }
     }
 
+    /// Most usage reads one provider may have in flight during a refresh.
+    /// Accounts of one provider share an endpoint and source IP; firing every account at once
+    /// produced bursts that the provider rate-limited. Different providers never wait on each other.
+    static let maxConcurrentUsageRequestsPerProvider = 2
+
     /// Refresh all account usage concurrently while retaining last-known-good data.
+    ///
+    /// Each provider runs at most `maxConcurrentUsageRequestsPerProvider` reads at a time; the
+    /// next account of that provider starts as soon as one finishes. Every account is still read
+    /// in every refresh, so a round takes about ceil(accounts / limit) request latencies.
     ///
     /// - Parameter retryingRejectedLogins: User-initiated refreshes pass `true` to
     ///   release non-Claude provider latches. Claude always rechecks live storage,
@@ -711,14 +720,23 @@ final class AccountsManager {
         async let currentCLIRefresh: Void = refreshCurrentAntigravityUsage()
 
         let startingUsage = Dictionary(uniqueKeysWithValues: accounts.map { ($0.id, $0.usage) })
-        await withTaskGroup(of: (UUID, Usage?, Error?).self) { group in
+        await withTaskGroup(of: (Provider, UUID, Usage?, Error?).self) { group in
             let fetch = fetchUsage
             let agyStore = antigravityStore
             let agyCoordinator = antigravityCoordinator
+            // Eligibility is decided for every account up front, exactly as before limiting;
+            // only the start time of each read is staggered.
+            var pending: [Provider: [(account: Account, accepted: Usage?)]] = [:]
             for account in accounts {
                 let accepted = antigravityAccountState.acknowledgement(
                     for: account, now: antigravityCoordinator.validationTime)
                 if await isRefreshBlocked(account) { continue }
+                pending[account.provider, default: []].append((account, accepted))
+            }
+            func startNext(_ provider: Provider) {
+                guard var queue = pending[provider], !queue.isEmpty else { return }
+                let (account, accepted) = queue.removeFirst()
+                pending[provider] = queue
                 group.addTask {
                     do {
                         if account.provider == .gemini,
@@ -728,15 +746,19 @@ final class AccountsManager {
                             let usage = try await UsageService.fetchAntigravity(
                                 account, store: agyStore, coordinator: agyCoordinator,
                                 acceptedSample: accepted)
-                            return (account.id, usage, nil)
+                            return (account.provider, account.id, usage, nil)
                         }
-                        return (account.id, try await fetch(account), nil)
+                        return (account.provider, account.id, try await fetch(account), nil)
                     } catch {
-                        return (account.id, nil, error)
+                        return (account.provider, account.id, nil, error)
                     }
                 }
             }
-            for await (id, usage, error) in group {
+            for provider in Provider.allCases {
+                for _ in 0..<Self.maxConcurrentUsageRequestsPerProvider { startNext(provider) }
+            }
+            for await (provider, id, usage, error) in group {
+                startNext(provider)
                 if let usage, let index = accounts.firstIndex(where: { $0.id == id }) {
                     if AntigravityUsageStore.isAntigravityAccountID(accounts[index].accountID) {
                         guard

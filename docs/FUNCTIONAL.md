@@ -324,7 +324,11 @@ See [the exact source and cache contract](API.md#google-usage-official-channels)
 - Usage refresh runs once at application launch, every five minutes while the
   application remains active, and only when the user explicitly chooses Refresh
   Now. Opening or reopening the menu is display-only and never starts a request.
-- Accounts refresh concurrently.
+- Accounts refresh concurrently, with at most two usage reads in flight per provider;
+  the next account of that provider starts as soon as one finishes. Providers never
+  wait on each other and every account is still read in every refresh, so a round
+  takes about ceil(accounts / 2) request latencies for the largest provider. This
+  spreads same-endpoint reads that previously fired all at once and drew 429s.
 - Results for removed account UUIDs are ignored, including late errors.
 - A failed refresh retains the last successful snapshot and displays an error;
   it does not silently replace unknown values with zero.

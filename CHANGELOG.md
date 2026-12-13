@@ -1,5 +1,14 @@
 # Changelog
 
+## Usage refresh fan-out cap (2026-12-14)
+
+- Cap usage refresh at two in-flight reads per provider instead of firing every account
+  at once; the next account starts when one finishes. Providers stay independent, every
+  account is still read each round, and eligibility checks, coalescing, 429 deadlines and
+  credential re-verification are unchanged.
+- Add a regression proving the per-provider peak, cross-provider parallelism and that
+  every account is read exactly once.
+
 ## Native frosted dual-layout candidate (2026-12-12, not installed)
 
 - Add adaptive full-strength behind-window material with safe opaque accessibility/hidden-host fallback.
