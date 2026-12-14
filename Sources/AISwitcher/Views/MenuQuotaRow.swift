@@ -52,6 +52,7 @@ struct MenuQuotaRow: View {
         Text(window.remainingPercentText).monospacedDigit().fontWeight(.medium)
             .foregroundStyle(MenuPalette.quota(window.remainingQuotaLevel, scheme: scheme))
             .frame(width: 38, alignment: .trailing).fixedSize()
+            .help(appLocalized("menu.remaining") + " " + window.remainingPercentText)
     }
     private var meter: some View {
         SegmentedUsageBar(

@@ -1,5 +1,14 @@
 # Changelog
 
+## Menu polish: remaining-quota header and More tooltip (2026-12-14)
+
+- Replace the lone "Remaining" caption above the account list with an explicit sentence,
+  "Percentages show remaining quota", and show "Remaining NN%" when hovering a percentage.
+- Add the missing hover tooltip to the More (…) header menu; search, locate and layout
+  already had one.
+- Unknown percentages intentionally stay `--%` (distinct from `--` and from 0%), as
+  documented in the READMEs and locked by tests.
+
 ## Menu polish: reset times, errors and account switcher (2026-12-14)
 
 - Show a quota reset within the next 24 hours as its clock time instead of today's date;

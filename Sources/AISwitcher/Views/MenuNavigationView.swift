@@ -113,6 +113,7 @@ struct MenuNavigationView: View {
                     Image(systemName: "ellipsis")
                 }
                 .fixedSize()
+                .help(loc.string("menu.more"))
                 .accessibilityLabel(loc.string("menu.more"))
             }
             .frame(minHeight: 24)

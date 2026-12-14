@@ -203,6 +203,7 @@
 "menu.switch_failed" = "Account switch failed";
 "menu.agy_read_only" = "Read only · Switch in Antigravity CLI";
 "menu.remaining" = "Remaining";
+"menu.remaining_header" = "Percentages show remaining quota";
 "menu.locate_current" = "Locate current";
 "menu.locate_current_hint" = "Choose a provider; clears search and shows its current account without switching";
 "menu.find" = "Find Account";

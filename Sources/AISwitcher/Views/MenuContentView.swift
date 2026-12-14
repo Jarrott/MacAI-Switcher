@@ -272,7 +272,7 @@ struct MenuContentView: View {
                     accountCardRow(account: account, index: 0, providerAccounts: [account])
                 } else {
                     HStack {
-                        Text(loc.string("menu.remaining"))
+                        Text(loc.string("menu.remaining_header"))
                         Spacer()
                         Button(loc.string("menu.reorder_short")) { browser.selectLayout(.single) }
                             .buttonStyle(.borderless).disabled(browser.hasSearch)
