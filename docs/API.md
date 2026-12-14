@@ -52,9 +52,10 @@ request headers, Origin, and Referer. `rate_limit.primary_window` and
 - `18000`: 5-hour session
 - `604800`: 7-day window
 
-When a response lacks a classifiable 5-hour or 7-day window, a structure-only notice is
-logged (subsystem `com.aiswitcher.app`, category `usage`): which window keys are present,
-missing or null, their `limit_window_seconds`, and whether `used_percent` exists. It never
+When parsing yields no usage value for the 5-hour or the 7-day window, a structure-only
+notice is logged (subsystem `com.aiswitcher.app`, category `usage`): which window keys are
+present, missing or null, their `limit_window_seconds`, and the JSON kind of `used_percent`
+(number, null, missing or other). It never
 contains percentages, reset times, account identifiers or credentials, and parsing is
 unchanged. View it with
 `log show --last 1h --predicate 'subsystem == "com.aiswitcher.app" AND category == "usage"'`.

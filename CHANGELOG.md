@@ -5,8 +5,9 @@
 - Show a cached/updated time from today without its date, matching the rate-limit retry text.
 - Drop the per-card "Remaining" caption on compact Antigravity cards; the list header now
   appears in both grid and single-column layouts. Expanded details keep the caption.
-- Log a structure-only notice when a Codex usage response lacks a classifiable 5-hour or
-  7-day window, to diagnose accounts whose 5-hour window shows `--%`. No values,
+- Log a structure-only notice when parsing a Codex usage response yields no value for the
+  5-hour or 7-day window, to diagnose accounts whose 5-hour window shows `--%`. The notice
+  also reports the JSON kind of `used_percent`, so a present but null value is covered. No values,
   identifiers or credentials are logged; parsing is unchanged.
 
 ## Menu polish: remaining-quota header and More tooltip (2026-12-14)

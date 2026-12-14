@@ -8,7 +8,7 @@ final class UsageStatusAndDiagnosticsTests: XCTestCase {
     private let session = UsageService.sessionWindowSeconds
     private let weekly = UsageService.weeklyWindowSeconds
 
-    private func window(_ seconds: Int?, used: Double? = 37.5) -> [String: Any] {
+    private func window(_ seconds: Int?, used: Any? = 37.5) -> [String: Any] {
         var d: [String: Any] = ["reset_at": 1_900_012_345]
         if let seconds { d["limit_window_seconds"] = seconds }
         if let used { d["used_percent"] = used }
@@ -31,11 +31,30 @@ final class UsageStatusAndDiagnosticsTests: XCTestCase {
             ),
             (
                 ["primary_window": window(nil), "secondary_window": window(weekly)],
-                ["primary_window=seconds:missing,used:yes", "secondary_window=seconds:\(weekly)"]
+                [
+                    "primary_window=seconds:missing,used:number",
+                    "secondary_window=seconds:\(weekly),used:number",
+                ]
             ),
             (
                 ["primary_window": window(session, used: nil)],
-                ["used:no", "secondary_window=missing"]
+                ["used:missing", "secondary_window=missing"]
+            ),
+            // Both lengths present and classifiable, but the 5-hour value is null: the menu
+            // shows "--%", so this must be reported (the first version stayed silent here).
+            (
+                [
+                    "primary_window": window(session, used: NSNull()),
+                    "secondary_window": window(weekly),
+                ],
+                ["primary_window=seconds:\(session),used:null"]
+            ),
+            (
+                [
+                    "primary_window": window(session, used: "n/a"),
+                    "secondary_window": window(weekly),
+                ],
+                ["primary_window=seconds:\(session),used:other"]
             ),
         ]
         for (rateLimit, expected) in cases {

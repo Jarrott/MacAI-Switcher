@@ -166,14 +166,17 @@ enum UsageService {
         return usage
     }
 
-    /// Structure-only summary of Codex windows, or `nil` when both a 5-hour and a 7-day window
-    /// are present and classifiable. Contains key presence, window lengths and whether a usage
-    /// value exists; never percentages, reset times, account identifiers or credentials.
-    /// Diagnostic only: parsing behavior is unchanged.
+    /// Structure-only summary of Codex windows, or `nil` when parsing yields a usage value for
+    /// both the 5-hour and the 7-day window. Describes key presence, window lengths and the JSON
+    /// kind of `used_percent` (number/null/missing/other); never percentages, reset times,
+    /// account identifiers or credentials. Diagnostic only: parsing behavior is unchanged.
     static func codexWindowDiagnostics(_ obj: [String: Any]) -> String? {
+        let parsed = parseCodex(obj)
+        guard parsed.fiveHour.usedFraction == nil || parsed.sevenDay.usedFraction == nil else {
+            return nil
+        }
         let rl = obj["rate_limit"] as? [String: Any]
-        var parts: [String] = []
-        var lengths: Set<Int> = []
+        var parts: [String] = rl == nil ? ["rate_limit=missing"] : []
         for key in ["primary_window", "secondary_window"] {
             guard let d = rl?[key] as? [String: Any] else {
                 parts.append("\(key)=\(rl?[key] is NSNull ? "null" : "missing")")
@@ -182,16 +185,15 @@ enum UsageService {
             let seconds =
                 (d["limit_window_seconds"] as? Int)
                 ?? (d["limit_window_seconds"] as? NSNumber)?.intValue
-            if let seconds { lengths.insert(seconds) }
-            let used = jsonNumber(d["used_percent"]) != nil
-            parts.append(
-                "\(key)=seconds:\(seconds.map(String.init) ?? "missing"),used:\(used ? "yes" : "no")"
-            )
+            let used: String
+            switch d["used_percent"] {
+            case nil: used = "missing"
+            case is NSNull: used = "null"
+            case let value where jsonNumber(value) != nil: used = "number"
+            default: used = "other"
+            }
+            parts.append("\(key)=seconds:\(seconds.map(String.init) ?? "missing"),used:\(used)")
         }
-        let hasSession = lengths.contains { $0 > 0 && $0 < 86_400 }
-        let hasWeekly = lengths.contains { $0 >= 86_400 }
-        guard !(hasSession && hasWeekly) else { return nil }
-        if rl == nil { parts.insert("rate_limit=missing", at: 0) }
         return parts.joined(separator: " ")
     }
 
