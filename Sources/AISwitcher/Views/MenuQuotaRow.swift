@@ -60,12 +60,19 @@ struct MenuQuotaRow: View {
         )
         .frame(height: 7)
     }
-    /// Optional dates stay unknown, using the existing localized short date convention.
-    private var resetText: String {
-        guard let date = window.resetsAt else { return "--" }
+    private var resetText: String { Self.resetText(window.resetsAt, locale: locale) }
+
+    /// Short reset label. A reset within the next 24 hours shows its 24-hour clock time
+    /// (a five-hour window usually resets today, so a date alone carries no information);
+    /// later or already-passed resets keep the localized short date. Unknown stays `--`.
+    static func resetText(_ date: Date?, locale: Locale, now: Date = Date()) -> String {
+        guard let date else { return "--" }
         let formatter = DateFormatter()
         formatter.locale = locale
-        if locale.language.languageCode?.identifier == "zh" {
+        let interval = date.timeIntervalSince(now)
+        if interval > 0, interval <= 86_400 {
+            formatter.setLocalizedDateFormatFromTemplate("Hm")
+        } else if locale.language.languageCode?.identifier == "zh" {
             formatter.setLocalizedDateFormatFromTemplate("Md")
         } else {
             formatter.dateFormat = "d MMM"

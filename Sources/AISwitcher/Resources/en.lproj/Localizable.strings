@@ -202,7 +202,6 @@
 "menu.switch_named" = "Switch to %@";
 "menu.switch_failed" = "Account switch failed";
 "menu.agy_read_only" = "Read only · Switch in Antigravity CLI";
-"menu.usage_warning" = "Awaiting update · Open details";
 "menu.remaining" = "Remaining";
 "menu.locate_current" = "Locate current";
 "menu.locate_current_hint" = "Choose a provider; clears search and shows its current account without switching";

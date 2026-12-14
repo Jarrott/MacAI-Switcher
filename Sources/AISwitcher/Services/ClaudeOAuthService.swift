@@ -34,9 +34,11 @@ enum ClaudeAuthError: Error {
         case .usageUnavailable: return appLocalized("claude.usage.unavailable")
         case .invalidUsageResponse: return appLocalized("claude.usage.invalid_response")
         case .rateLimited(let retryAt):
+            // Stored as text when the 429 arrives, so it must stay absolute (a relative
+            // "in 2 minutes" would go stale); the date is only noise when it is today.
             let formatter = DateFormatter()
             formatter.locale = LocalizationManager.shared.locale
-            formatter.dateStyle = .short
+            formatter.dateStyle = Calendar.current.isDateInToday(retryAt) ? .none : .short
             formatter.timeStyle = .short
             return String(
                 format: appLocalized("claude.auth.rate_limited"), formatter.string(from: retryAt))

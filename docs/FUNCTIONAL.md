@@ -36,7 +36,9 @@ search in place of the title; a nonempty query remains visible with clear contro
 Projection counts appear only when search or provider scope is active. The navigation menu contains locate-current
 and unbound CLI destinations. Small official marks, account names and plans identify cards.
 Every window uses a stacked label/14-block/remaining-percent/reset row; narrow cells move
-reset dates below, retaining all blocks and the complete percentage. Exact partial fills
+reset dates below, retaining all blocks and the complete percentage. A reset within the next
+24 hours shows its 24-hour clock time (14:30); later or already-passed resets show the short
+date, and unknown stays `--`. Exact partial fills
 are retained (69% = nine full blocks plus 66% of the tenth); unknown and zero differ.
 Full freshness/source metadata is in one-action details; cache errors remain visible. Bottom common actions use quiet text/icon controls.
 The More menu contains total runtime, Launch at Login (`⌘L`) and Quit (`⌘Q`).
@@ -205,8 +207,9 @@ isolated temporary thread; Tab accepts text and Enter never implicitly accepts i
 ## Account settings
 
 - Hovering Account Settings immediately opens a submenu containing every managed
-  login. Each row shows the corresponding provider artwork, and active provider
-  accounts show checkmarks; selecting a row switches that provider credential and
+  login, grouped under provider headings when more than one provider is present. Each row
+  shows the same provider mark as the cards (Codex keeps its dark tile so it stays visible
+  in light mode), and each provider's active account shows a checkmark; selecting a row switches that provider credential and
   dismisses the submenu. A short dismissal delay lets the pointer cross from the
   parent row without closing the submenu.
 - Clicking Account Settings, or choosing Manage Accounts from its submenu, opens

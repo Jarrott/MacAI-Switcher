@@ -41,57 +41,72 @@ struct AccountSwitcherPopover: View {
         .environment(\.locale, loc.locale)
     }
 
+    /// Rows grouped under provider headings: each provider has its own active account,
+    /// so an ungrouped list with several checkmarks read like a multi-select.
     private var accountRows: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(accounts.orderedAccounts) { account in
-                Button {
-                    onSelect(account)
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 13, weight: .regular))
-                            .opacity(accounts.isActive(account) ? 1 : 0)
-                            .frame(width: 15)
-
-                        ProviderBrandMark(provider: account.provider, size: 20)
-
-                        Text(Self.title(for: account))
-                            .font(.system(size: 14.5, weight: .regular))
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-
-                        Spacer(minLength: 4)
-                    }
-                    .foregroundStyle(.primary)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 7)
-                    .contentShape(Rectangle())
-                    .background(rowBackground(isHovered: hoveredAccountID == account.id))
+        let providers = accounts.visibleProviders
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(providers) { provider in
+                if providers.count > 1 {
+                    Text(provider.displayName)
+                        .font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                        .padding(.horizontal, 11).padding(.top, provider == providers.first ? 2 : 8)
+                        .padding(.bottom, 2)
+                        .accessibilityAddTraits(.isHeader)
                 }
-                .buttonStyle(.plain)
-                .disabled(AntigravityUsageStore.isAntigravityAccountID(account.accountID))
-                .help(
-                    AntigravityUsageStore.isAntigravityAccountID(account.accountID)
-                        ? loc.string("menu.agy_read_only") : Self.title(for: account)
-                )
-                .accessibilityIdentifier("switcher.account.\(account.id)")
-                .onHover { isHovering in
-                    hoveredAccountID = isHovering ? account.id : nil
+                ForEach(accounts.accounts(for: provider)) { account in
+                    accountRow(account)
                 }
-                .accessibilityValue(
-                    accounts.isActive(account) ? loc.string("card.active") : ""
-                )
             }
-
         }
         .padding(.vertical, 4)
+    }
+
+    private func accountRow(_ account: Account) -> some View {
+        Button {
+            onSelect(account)
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 13, weight: .regular))
+                    .opacity(accounts.isActive(account) ? 1 : 0)
+                    .frame(width: 15)
+
+                MenuProviderMark(provider: account.provider)
+
+                Text(Self.title(for: account))
+                    .font(.system(size: 14.5, weight: .regular))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+
+                Spacer(minLength: 4)
+            }
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 7)
+            .contentShape(Rectangle())
+            .background(rowBackground(isHovered: hoveredAccountID == account.id))
+        }
+        .buttonStyle(.plain)
+        .disabled(AntigravityUsageStore.isAntigravityAccountID(account.accountID))
+        .help(
+            AntigravityUsageStore.isAntigravityAccountID(account.accountID)
+                ? loc.string("menu.agy_read_only") : Self.title(for: account)
+        )
+        .accessibilityIdentifier("switcher.account.\(account.id)")
+        .onHover { isHovering in
+            hoveredAccountID = isHovering ? account.id : nil
+        }
+        .accessibilityValue(
+            accounts.isActive(account) ? loc.string("card.active") : ""
+        )
     }
 
     private var managementAction: some View {
         VStack(spacing: 0) {
 
             Rectangle()
-                .fill(Color.white.opacity(0.15))
+                .fill(Color.primary.opacity(0.12))
                 .frame(height: 1)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)

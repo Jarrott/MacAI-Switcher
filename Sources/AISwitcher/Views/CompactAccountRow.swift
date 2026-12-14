@@ -92,12 +92,10 @@ struct CompactAccountRow<Details: View>: View {
                 }
             }
             if let refreshError, !isExpanded {
-                Label(
-                    appLocalized("menu.usage_warning") + " · " + refreshError,
-                    systemImage: "exclamationmark.circle"
-                )
-                .font(.system(size: 11.5)).foregroundStyle(.orange).lineLimit(2)
-                .help(refreshError).accessibilityLabel(refreshError)
+                // The status line above already says the cache awaits an update.
+                Label(refreshError, systemImage: "exclamationmark.circle")
+                    .font(.system(size: 11.5)).foregroundStyle(.orange).lineLimit(2)
+                    .help(refreshError).accessibilityLabel(refreshError)
             }
             if let switchError {
                 Label(switchError, systemImage: "exclamationmark.triangle")

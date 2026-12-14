@@ -1,5 +1,16 @@
 # Changelog
 
+## Menu polish: reset times, errors and account switcher (2026-12-14)
+
+- Show a quota reset within the next 24 hours as its clock time instead of today's date;
+  later or passed resets keep the short date.
+- Card refresh errors show only the specific message; the redundant, non-clickable
+  "Awaiting update · Open details" prefix is removed.
+- Show the Claude rate-limit retry time without the date when it is today. It stays an
+  absolute time because the message is stored when the 429 arrives.
+- Account switcher: group rows under provider headings, use the card provider mark so the
+  Codex icon is visible in light mode, and make the divider follow the appearance.
+
 ## Usage refresh fan-out cap (2026-12-14)
 
 - Cap usage refresh at two in-flight reads per provider instead of firing every account

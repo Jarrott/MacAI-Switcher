@@ -8,7 +8,8 @@ measured native gutter occupancy is added without hard-coding its width.
 
 Small official marks, account names, plans and real current markers establish hierarchy.
 Five-hour/seven-day quota windows are stacked, each with fourteen rounded blocks, exact
-partial fill, full remaining percentage and optional short reset. Narrow cells move only
+partial fill, full remaining percentage and optional short reset (clock time within the
+next 24 hours, otherwise date). Narrow cells move only
 the reset below first. Zero remains distinct from unknown. Search is revealed by its icon
 or ⌘F; active queries stay visible. Trial and errors are always visible when applicable.
 A full-strength behind-window material covers all chrome and gutter. Opaque adaptive
