@@ -184,11 +184,14 @@ struct AccountCardView: View {
 
     /// Describe the age/source of displayed quota instead of presenting retained data as current.
     /// Uses the persisted fetch timestamp and selected locale; missing timestamps remain unknown.
-    static func usageStatusText(usage: Usage, awaitingUpdate: Bool, locale: Locale) -> String {
+    /// A timestamp from today shows only its time, matching the rate-limit retry wording.
+    static func usageStatusText(
+        usage: Usage, awaitingUpdate: Bool, locale: Locale, now: Date = Date()
+    ) -> String {
         guard let fetchedAt = usage.fetchedAt else { return appLocalized("card.usage.pending") }
         let formatter = DateFormatter()
         formatter.locale = locale
-        formatter.dateStyle = .short
+        formatter.dateStyle = Calendar.current.isDate(fetchedAt, inSameDayAs: now) ? .none : .short
         formatter.timeStyle = .short
         let key = awaitingUpdate ? "card.usage.cached" : "card.usage.updated"
         return String(format: appLocalized(key), formatter.string(from: fetchedAt))

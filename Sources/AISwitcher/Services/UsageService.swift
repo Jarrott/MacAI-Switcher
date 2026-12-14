@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Fetches provider usage, with Google restricted to supported official CLI/statusLine channels.
 ///
@@ -6,6 +7,9 @@ import Foundation
 /// (`chatgpt.com/backend-api/wham/usage`) and Claude Code
 /// (`api.anthropic.com/api/oauth/usage`).
 enum UsageService {
+
+    /// Structure-only diagnostics; never log payload values, identifiers or credentials.
+    private static let usageLogger = Logger(subsystem: "com.aiswitcher.app", category: "usage")
 
     enum FetchError: Error, LocalizedError {
         case noCredentials
@@ -145,6 +149,9 @@ enum UsageService {
         }
 
         let payload = try decodeJSON(data)
+        if let shape = codexWindowDiagnostics(payload) {
+            usageLogger.notice("Codex usage windows incomplete: \(shape, privacy: .public)")
+        }
         var usage = parseCodex(payload)
         // Reset credits are intentionally best-effort. A failure here must not
         // hide otherwise valid 5h/7d usage or masquerade as zero credits.
@@ -157,6 +164,35 @@ enum UsageService {
             usage.resetCredits = resetSummary.credits
         }
         return usage
+    }
+
+    /// Structure-only summary of Codex windows, or `nil` when both a 5-hour and a 7-day window
+    /// are present and classifiable. Contains key presence, window lengths and whether a usage
+    /// value exists; never percentages, reset times, account identifiers or credentials.
+    /// Diagnostic only: parsing behavior is unchanged.
+    static func codexWindowDiagnostics(_ obj: [String: Any]) -> String? {
+        let rl = obj["rate_limit"] as? [String: Any]
+        var parts: [String] = []
+        var lengths: Set<Int> = []
+        for key in ["primary_window", "secondary_window"] {
+            guard let d = rl?[key] as? [String: Any] else {
+                parts.append("\(key)=\(rl?[key] is NSNull ? "null" : "missing")")
+                continue
+            }
+            let seconds =
+                (d["limit_window_seconds"] as? Int)
+                ?? (d["limit_window_seconds"] as? NSNumber)?.intValue
+            if let seconds { lengths.insert(seconds) }
+            let used = jsonNumber(d["used_percent"]) != nil
+            parts.append(
+                "\(key)=seconds:\(seconds.map(String.init) ?? "missing"),used:\(used ? "yes" : "no")"
+            )
+        }
+        let hasSession = lengths.contains { $0 > 0 && $0 < 86_400 }
+        let hasWeekly = lengths.contains { $0 >= 86_400 }
+        guard !(hasSession && hasWeekly) else { return nil }
+        if rl == nil { parts.insert("rate_limit=missing", at: 0) }
+        return parts.joined(separator: " ")
     }
 
     /// Codex `/wham/usage` response → Usage, classifying windows by length.

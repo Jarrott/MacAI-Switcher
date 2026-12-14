@@ -1,5 +1,14 @@
 # Changelog
 
+## Menu polish: cached time, Antigravity caption and Codex window diagnostics (2026-12-14)
+
+- Show a cached/updated time from today without its date, matching the rate-limit retry text.
+- Drop the per-card "Remaining" caption on compact Antigravity cards; the list header now
+  appears in both grid and single-column layouts. Expanded details keep the caption.
+- Log a structure-only notice when a Codex usage response lacks a classifiable 5-hour or
+  7-day window, to diagnose accounts whose 5-hour window shows `--%`. No values,
+  identifiers or credentials are logged; parsing is unchanged.
+
 ## Menu polish: remaining-quota header and More tooltip (2026-12-14)
 
 - Replace the lone "Remaining" caption above the account list with an explicit sentence,

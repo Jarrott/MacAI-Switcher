@@ -293,6 +293,10 @@ struct MenuContentView: View {
                     }
                 }
             } else {
+                if !filtered.isEmpty {
+                    Text(loc.string("menu.remaining_header"))
+                        .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                }
                 ForEach(Array(providers.enumerated()), id: \.element.id) { index, provider in
                     providerSection(provider: provider, providerIndex: index, providers: providers)
                 }

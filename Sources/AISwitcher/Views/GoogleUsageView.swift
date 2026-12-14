@@ -28,7 +28,10 @@ struct GoogleUsageView: View {
             }
             if isAntigravity {
                 let quotas = account.usage.googleQuotas ?? []
-                Text(appLocalized("menu.remaining")).foregroundStyle(.secondary)
+                // Compact cards sit under the list's "Percentages show remaining quota" header.
+                if showsDetails {
+                    Text(appLocalized("menu.remaining")).foregroundStyle(.secondary)
+                }
                 GoogleQuotaRows(quotas: quotas, locale: locale, showsResetTimes: false)
                 TimelineView(.periodic(from: .now, by: 60)) { context in
                     let pending =
