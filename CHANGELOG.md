@@ -1,5 +1,14 @@
 # Changelog
 
+## Codex "No limit" 5-hour window; diagnostics removed (2026-12-14)
+
+- Codex plans without a 5-hour limit return only the weekly window. Such a response now
+  stores the 5-hour window as "no limit" and the menu shows "No limit" instead of an empty
+  `--%` meter. Failed or window-less responses stay unknown; the value never becomes zero.
+  Older saved snapshots decode unchanged.
+- Remove the temporary Codex window diagnostics: the missing 5-hour window turned out to be
+  the plan having no such limit, and the log would have fired on every refresh.
+
 ## Menu polish: cached time, Antigravity caption and Codex window diagnostics (2026-12-14)
 
 - Show a cached/updated time from today without its date, matching the rate-limit retry text.

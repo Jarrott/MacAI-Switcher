@@ -13,7 +13,14 @@ struct MenuQuotaRow: View {
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 3) {
-            if availableWidth >= 194 {
+            if window.isNotLimited {
+                // Confirmed absence of this limit: no empty meter that would read as missing data.
+                HStack(spacing: 7) {
+                    title
+                    Text(appLocalized("card.window.no_limit")).foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                }
+            } else if availableWidth >= 194 {
                 HStack(spacing: 7) {
                     title
                     meter.frame(maxWidth: .infinity)
@@ -30,7 +37,7 @@ struct MenuQuotaRow: View {
                 }
                 meter
             }
-            if showsReset && availableWidth < 243 {
+            if showsReset && availableWidth < 243 && !window.isNotLimited {
                 Text(resetText).font(.system(size: 11.5)).foregroundStyle(.secondary)
             }
         }
@@ -44,8 +51,10 @@ struct MenuQuotaRow: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
         .accessibilityValue(
-            appLocalized("menu.remaining") + " " + window.remainingPercentText
-                + (showsReset ? ", " + resetText : ""))
+            window.isNotLimited
+                ? appLocalized("card.window.no_limit")
+                : appLocalized("menu.remaining") + " " + window.remainingPercentText
+                    + (showsReset ? ", " + resetText : ""))
     }
     private var title: some View { Text(label).lineLimit(1).frame(width: 38, alignment: .leading) }
     private var percentage: some View {

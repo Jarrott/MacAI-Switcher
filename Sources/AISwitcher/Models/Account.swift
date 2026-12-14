@@ -96,8 +96,16 @@ struct UsageWindow: Codable, Equatable {
     var usedFraction: Double?
     /// When the window resets. `nil` = unknown ("--").
     var resetsAt: Date?
+    /// `true` when a successful provider response had no window of this length, meaning the
+    /// plan has no such limit. Distinct from unknown (a missing value after a failure) and
+    /// from zero; the fraction stays `nil`. Optional so older persisted snapshots decode.
+    var noLimit: Bool? = nil
 
     static let unknown = UsageWindow(usedFraction: nil, resetsAt: nil)
+    static let notLimited = UsageWindow(usedFraction: nil, resetsAt: nil, noLimit: true)
+
+    /// Whether the provider confirmed this window does not apply to the plan.
+    var isNotLimited: Bool { noLimit == true }
 
     /// A finite usage fraction constrained to the range accepted by the UI.
     /// Invalid provider values stay unknown instead of producing a broken bar.

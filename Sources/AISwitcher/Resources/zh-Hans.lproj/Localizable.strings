@@ -15,6 +15,7 @@
 /* 账号卡片 */
 "card.window.5h" = "5小时";
 "card.window.7d" = "7天";
+"card.window.no_limit" = "无限制";
 "card.window.gemini_pro" = "Pro";
 "card.window.gemini_flash" = "Flash";
 "card.percent.unknown" = "--%%";

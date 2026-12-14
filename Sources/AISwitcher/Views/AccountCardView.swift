@@ -269,11 +269,15 @@ struct AccountCardView: View {
     /// Complete percentages and reset timestamp for the expanded account; unknowns remain unknown.
     private func windowDetails(_ window: UsageWindow) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(GoogleUsageView.percentageText(window))
-            Text(
-                String(
-                    format: appLocalized("google.reset_at"),
-                    GoogleQuotaRows.resetText(window.resetsAt, locale: locale)))
+            if window.isNotLimited {
+                Text(appLocalized("card.window.no_limit"))
+            } else {
+                Text(GoogleUsageView.percentageText(window))
+                Text(
+                    String(
+                        format: appLocalized("google.reset_at"),
+                        GoogleQuotaRows.resetText(window.resetsAt, locale: locale)))
+            }
         }
         .font(.system(size: 10.75)).foregroundStyle(.secondary)
         .fixedSize(horizontal: false, vertical: true)

@@ -15,6 +15,7 @@
 /* Account card */
 "card.window.5h" = "5h";
 "card.window.7d" = "7d";
+"card.window.no_limit" = "No limit";
 "card.window.gemini_pro" = "Pro";
 "card.window.gemini_flash" = "Flash";
 "card.percent.unknown" = "--%%";

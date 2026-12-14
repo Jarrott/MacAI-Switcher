@@ -340,6 +340,8 @@ See [the exact source and cache contract](API.md#google-usage-official-channels)
 - Remaining-quota bars use compact, partially fillable segments. Each usage window
   is red below 10%, yellow from 10% through 50%, and green above 50%. Unknown
   provider values keep a neutral track and `--%` label instead of becoming zero.
+- A window the provider confirms the plan does not have (currently a Codex response with
+  only a weekly window) shows "No limit" without a meter. It is neither unknown nor zero.
 - Codex access tokens are renewed before expiry and once after HTTP 401.
   Claude shared-login usage follows the read-only policy below. HTTP 403 does not
   trigger refresh-token rotation.

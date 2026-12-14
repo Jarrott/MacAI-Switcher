@@ -1,5 +1,4 @@
 import Foundation
-import os
 
 /// Fetches provider usage, with Google restricted to supported official CLI/statusLine channels.
 ///
@@ -7,9 +6,6 @@ import os
 /// (`chatgpt.com/backend-api/wham/usage`) and Claude Code
 /// (`api.anthropic.com/api/oauth/usage`).
 enum UsageService {
-
-    /// Structure-only diagnostics; never log payload values, identifiers or credentials.
-    private static let usageLogger = Logger(subsystem: "com.aiswitcher.app", category: "usage")
 
     enum FetchError: Error, LocalizedError {
         case noCredentials
@@ -149,9 +145,6 @@ enum UsageService {
         }
 
         let payload = try decodeJSON(data)
-        if let shape = codexWindowDiagnostics(payload) {
-            usageLogger.notice("Codex usage windows incomplete: \(shape, privacy: .public)")
-        }
         var usage = parseCodex(payload)
         // Reset credits are intentionally best-effort. A failure here must not
         // hide otherwise valid 5h/7d usage or masquerade as zero credits.
@@ -164,37 +157,6 @@ enum UsageService {
             usage.resetCredits = resetSummary.credits
         }
         return usage
-    }
-
-    /// Structure-only summary of Codex windows, or `nil` when parsing yields a usage value for
-    /// both the 5-hour and the 7-day window. Describes key presence, window lengths and the JSON
-    /// kind of `used_percent` (number/null/missing/other); never percentages, reset times,
-    /// account identifiers or credentials. Diagnostic only: parsing behavior is unchanged.
-    static func codexWindowDiagnostics(_ obj: [String: Any]) -> String? {
-        let parsed = parseCodex(obj)
-        guard parsed.fiveHour.usedFraction == nil || parsed.sevenDay.usedFraction == nil else {
-            return nil
-        }
-        let rl = obj["rate_limit"] as? [String: Any]
-        var parts: [String] = rl == nil ? ["rate_limit=missing"] : []
-        for key in ["primary_window", "secondary_window"] {
-            guard let d = rl?[key] as? [String: Any] else {
-                parts.append("\(key)=\(rl?[key] is NSNull ? "null" : "missing")")
-                continue
-            }
-            let seconds =
-                (d["limit_window_seconds"] as? Int)
-                ?? (d["limit_window_seconds"] as? NSNumber)?.intValue
-            let used: String
-            switch d["used_percent"] {
-            case nil: used = "missing"
-            case is NSNull: used = "null"
-            case let value where jsonNumber(value) != nil: used = "number"
-            default: used = "other"
-            }
-            parts.append("\(key)=seconds:\(seconds.map(String.init) ?? "missing"),used:\(used)")
-        }
-        return parts.joined(separator: " ")
     }
 
     /// Codex `/wham/usage` response → Usage, classifying windows by length.
@@ -217,19 +179,22 @@ enum UsageService {
 
         var five = UsageWindow.unknown
         var seven = UsageWindow.unknown
+        var sawSession = false
+        var sawWeekly = false
         for key in ["primary_window", "secondary_window"] {
             guard let (uw, seconds) = window(rl[key]) else { continue }
             // Classify by the window length, not its position (backend reorders these).
-            if seconds == sessionWindowSeconds {
+            if seconds == sessionWindowSeconds || (seconds > 0 && seconds < 86_400) {
                 five = uw
-            } else if seconds == weeklyWindowSeconds {
-                seven = uw
-            } else if seconds > 0 && seconds < 86_400 {
-                five = uw
+                sawSession = true
             } else if seconds >= 86_400 {
                 seven = uw
+                sawWeekly = true
             }
         }
+        // Plans without a 5-hour limit return only the weekly window. That is a confirmed
+        // absence, not an unknown value; with no classified window at all it stays unknown.
+        if sawWeekly && !sawSession { five = .notLimited }
 
         return Usage(fiveHour: five, sevenDay: seven, resetsAvailable: nil, fetchedAt: Date())
     }
